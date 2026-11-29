@@ -1,10 +1,12 @@
 import type { UserComponent } from '../../types';
 import Histogram from './Histogram.svelte';
 import { schema } from './schema';
+import { histogramSql } from './sql';
 
 export const userComponent: UserComponent<typeof schema> = {
 	schema,
-	Component: Histogram
+	Component: Histogram,
+	sql: histogramSql
 };
 
 export { schema };

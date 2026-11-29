@@ -11,7 +11,6 @@
 	import CustomLegend from '../../echarts/CustomLegend.svelte';
 	import { cn } from '../../../../shadcn/utils';
 	import { getDefaultConnection } from '../../../../QueryService.context';
-	import { extractSQLProps } from '../../../common/sql-options';
 	import { processColumnExpression } from '../../../common/sql-expression-utils';
 	import { getRepeatContext } from '../../repeat/repeat-context';
 	import { setComboChartContext } from './combo-chart-context';
@@ -39,7 +38,7 @@
 	import { getProjectSettingsContext } from '../../../../project-settings.context';
 	import { getLocaleContext } from '../../../../locale/locale.context.svelte';
 	import { getAutoRefreshContext } from '../../../../auto-refresh.context.svelte';
-	import { getDefaultFormatForDateGrain, coarserGrain } from '../../../common/date-options';
+	import { getDefaultFormatForDateGrain } from '../../../common/date-options';
 	import { getElevatedChartTooltipCss } from '../../../common/chart-tooltip-elevation';
 	import { logger } from '../../../../shims/logger';
 	import {
@@ -59,6 +58,9 @@
 	import { mode } from 'mode-watcher';
 	import { escapeHtml, renderTooltipExtras } from '../../../common/tooltip-fields';
 	import { getMetricsCatalogContext } from '../../../../metrics/metrics-catalog';
+	import { componentSqlEnv, queryConfigForRole, stableQueries } from '../../../component-sql';
+	import { comboChartSql, resolveComboChartSqlContext } from './sql';
+	import type { SQLQueryConfig } from '../../../common/sql-options';
 
 	export type ComboChartUserProps = UserComponentProps<typeof schema>;
 	export type ComboChartInternalProps = {
@@ -81,7 +83,6 @@
 	// inside it; '' (ECharts default) everywhere else.
 	const elevatedTooltipCss = getElevatedChartTooltipCss();
 	// Note: tableName, x, series, size are resolved via resolvers after variableProcessor is created
-	const filterIds = $derived(props.filters);
 	const x_sort = $derived(props.x_sort);
 
 	const legend = $derived(props.legend ?? true);
@@ -94,7 +95,6 @@
 	const height = $derived(props.height);
 	let xAxisExtraHeight = $state(0);
 	// Note: x_axis_options, y_axis_options, y2_axis_options will be resolved after variableProcessor is created
-	const date_range = $derived(props.date_range);
 	const color_palette = $derived(props.chart_options?.color_palette);
 	const series_colors = $derived(props.chart_options?.series_colors);
 	const zoom = $derived(props.chart_options?.zoom);
@@ -223,7 +223,7 @@
 	});
 
 	// Create resolvers (same API as Model classes)
-	const { resolveText, resolveColumn, resolveSql } = $derived(createResolvers(variableProcessor));
+	const { resolveText, resolveColumn } = $derived(createResolvers(variableProcessor));
 
 	// Resolve axis options (nested objects)
 	// Note: booleans/numbers inside are resolved as strings by resolveText,
@@ -232,64 +232,47 @@
 	const y_axis_options = $derived(resolveText(props.y_axis_options));
 	const y2_axis_options = $derived(resolveText(props.y2_axis_options));
 
-	// Resolve props with variable support
-	const tableName = $derived(resolveText(props.data));
-	const rawX = $derived(resolveColumn(props.x));
-	// When `x=` isn't set on the parent, fall back to the first metric-driven
-	// child's view time column so an all-metric combo_chart renders without the
-	// author having to duplicate `x=` from the metric view. Later metric children
-	// derive their own x per-series; this parent-level x is only for the axis
-	// model (title, formatting, tooltip lookup).
-	const inheritedX = $derived.by(() => {
-		for (const series of seriesInOrder) {
-			const vd = series.metricCompiled?.viewDate;
-			if (vd) return vd;
-		}
-		return undefined;
-	});
-	const x = $derived(rawX ?? inheritedX);
-	// When the parent doesn't set `date_grain=`, pick the COARSEST grain across
-	// every metric child's view. Monthly-view + daily-view → month (author still
-	// overrides via explicit `date_grain=`). Coarser wins so the child with finer
-	// native data gets bucketed up at query time and both series' rows line up on
-	// one axis — the alternative (picking child #1's grain arbitrarily) left
-	// the sibling child with unaligned data and empty bars. Both children query
-	// at the shared grain via `sharedContext.dateGrain` (see SeriesModel).
-	const inheritedDateGrain = $derived.by(() => {
-		let coarsest: string | undefined;
-		for (const series of seriesInOrder) {
-			coarsest = coarserGrain(coarsest, series.metricCompiled?.viewGrain);
-		}
-		return coarsest;
-	});
+	// Provides the metric catalog to child series so `{% line metric="..." /%}`
+	// resolves its own base + aggregate independently of the combo_chart's `data=`.
+	const metricsCatalog = getMetricsCatalogContext();
+
+	const env = $derived(
+		componentSqlEnv({
+			variableProcessor: variableProcessor,
+			dialect: connection.dialect,
+			metricsCatalog,
+			projectSettings: getProjectSettings(),
+			filterContexts: [repeatFilters, pageFilters],
+			inlineQueries
+		})
+	);
+	const sqlContext = $derived(
+		resolveComboChartSqlContext(
+			props,
+			env,
+			seriesInOrder.map((series) => series.metricCompiled)
+		)
+	);
+	// Every series' query, in the order the children registered (see comboChartSql).
+	const keepSeriesQueries = stableQueries<SQLQueryConfig>();
+	const seriesQueries = $derived(
+		keepSeriesQueries(
+			comboChartSql.queries(
+				{ ...props, seriesTags: seriesInOrder.map((series) => series.props) },
+				env,
+				undefined
+			)
+		)
+	);
+	const x = $derived(sqlContext.x);
 	const series = $derived(resolveColumn(props.series));
 	const _size = $derived(resolveColumn(props.size));
-	const point_title = $derived(resolveColumn(props.point_title));
+	const point_title = $derived(sqlContext.point_title);
 	const x_fmt = $derived(resolveText(props.x_fmt));
 	const y_fmt = $derived(resolveText(props.y_fmt));
 	const y2_fmt = $derived(resolveText(props.y2_fmt));
 	const size_fmt = $derived(resolveText(props.size_fmt));
-
-	// Extract SQL props early
-	const {
-		where: rawWhere,
-		having,
-		order,
-		qualify,
-		limit
-	} = $derived.by(() => extractSQLProps(props));
-	const where = $derived(resolveSql(rawWhere));
-	const rawDateGrain = $derived(resolveText(props.date_grain));
-	const date_grain = $derived(rawDateGrain ?? inheritedDateGrain);
-
-	// Resolve date range with variable interpolation
-	const resolvedDateRange = $derived.by(() => {
-		if (!date_range) return undefined;
-		return {
-			...date_range,
-			range: resolveText(date_range.range)
-		};
-	});
+	const date_grain = $derived(sqlContext.dateGrain);
 
 	// Local processed columns for ComboChart's own UI needs (xAxisModel, export handler).
 	// Children consume raw attrs via sharedQueryContext and call buildChartSQLConfig themselves.
@@ -315,33 +298,10 @@
 	});
 	const xColumnName = $derived(xProcessed?.alias);
 
-	// Provides the metric catalog to child series so `{% line metric="..." /%}`
-	// resolves its own base + aggregate independently of the combo_chart's `data=`.
-	const metricsCatalog = getMetricsCatalogContext();
-
 	// Raw shared context that children (SeriesModels) forward to buildChartSQLConfig
 	const sharedQueryContext = $derived.by(() => {
 		return {
-			tableExpressionName: tableName,
-			x,
-			// Author's explicit `x=` on the parent (before `inheritedX` folds in
-			// child #1's viewDate). Metric children need this to distinguish
-			// "user overrode the axis" from "just fell back to first child's
-			// time column": in the latter case a cross-base child should query
-			// its OWN viewDate, not child #1's.
-			explicitX: rawX,
-			point_title,
-			dateGrain: date_grain,
-			// Same story for grain — author's explicit `date_grain=` vs the
-			// inherited one from child #1's view.
-			filters: filterIds,
-			where,
-			dateRange: resolvedDateRange,
-			having,
-			qualify,
-			order,
-			x_sort,
-			limit,
+			...sqlContext,
 			queryDeps: {
 				connection,
 				filterContexts: [repeatFilters, pageFilters],
@@ -351,7 +311,6 @@
 				metricsCatalog
 			},
 			refreshInterval: props.refresh_interval,
-			firstDayOfWeek: projectSettings.first_day_of_week,
 			language: localeContext.language
 		};
 	});
@@ -362,14 +321,15 @@
 	setComboChartContext({
 		getSharedQueryContext: () => sharedQueryContext,
 		addSeries: (propsGetter) => {
-			const series = new SeriesModel(
+			const series: SeriesModel = new SeriesModel(
 				propsGetter,
 				yAxes,
 				() => sharedQueryContext,
 				metricsCatalog,
 				connection.dialect,
 				[repeatFilters, pageFilters],
-				inlineQueries
+				inlineQueries,
+				() => queryConfigForRole(seriesQueries, `series:${seriesInOrder.indexOf(series)}`)
 			);
 			Object.values(yAxes).forEach((axisModel) => axisModel.addSeries(series));
 

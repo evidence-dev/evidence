@@ -4,6 +4,7 @@ import { renderColumnPredicate } from '../../../filter-predicate';
 import type { UserComponentProps } from '../../types';
 import type { schema } from './schema';
 import type { Option } from '../option/types';
+import { dropdownInitialValue } from './sql';
 
 type DropdownAttributes = UserComponentProps<typeof schema> & {
 	// Options list passed from the component for label lookup
@@ -81,27 +82,7 @@ export class DropdownFilter extends Filter<string | string[]> {
 	}
 
 	constructor(init: FilterInit<'dropdown', DropdownAttributes>, deps: FilterDeps) {
-		let processedInitialValue: string | string[] | undefined;
-		const rawInitial = init.attributes.initial_value;
-		if (init.attributes.multiple) {
-			if (Array.isArray(rawInitial)) {
-				processedInitialValue = rawInitial
-					.filter((x) => typeof x === 'string' || typeof x === 'number')
-					.map(String);
-			} else if (rawInitial != null) {
-				processedInitialValue = [String(rawInitial)];
-			} else {
-				processedInitialValue = undefined;
-			}
-		} else {
-			if (Array.isArray(rawInitial) && rawInitial.length > 0) {
-				processedInitialValue = String(rawInitial[0]);
-			} else if (rawInitial != null && !Array.isArray(rawInitial)) {
-				processedInitialValue = String(rawInitial);
-			} else {
-				processedInitialValue = undefined;
-			}
-		}
+		const processedInitialValue = dropdownInitialValue(init.attributes);
 
 		super(
 			init.id,

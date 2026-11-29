@@ -4,7 +4,10 @@ import { loadMapGL, getLabelInsertionId, getBoldFontStack } from '../map-gl';
 import chroma from 'chroma-js';
 import { Query } from '../../../../Query.svelte';
 import { processColumnExpression } from '../../../common/sql-expression-utils';
-import { extractSQLProps } from '../../../common/sql-options';
+import { componentSqlEnv, type ComponentSqlEnv } from '../../../component-sql';
+import { extract } from 'runed';
+import type { MetricsCatalog } from '../../../../metrics/metrics-catalog';
+import { areaLayerSql } from './sql';
 import type { SqlDialect } from '../../../../sql-dialect';
 import { logger } from '../../../../shims/logger';
 import { GEOGRAPHIES, type GeographyName } from './geographies';
@@ -36,6 +39,7 @@ export class AreaLayerModel {
 	public definitionIndex: number;
 
 	private dialect: SqlDialect;
+	private metricsCatalog: MetricsCatalog | undefined;
 	private getLanguage: () => string | null;
 
 	constructor(
@@ -53,7 +57,9 @@ export class AreaLayerModel {
 		this.labelLayerId = `${this.layerId}-labels`;
 		this.labelSourceId = `${this.sourceId}-labels`;
 		this.definitionIndex = definitionIndex;
+		this.queryDeps = options;
 		this.dialect = options.connection.dialect;
+		this.metricsCatalog = options.metricsCatalog;
 
 		// Store getPointLayerIds function for tooltip priority
 		if (getPointLayerIds) {
@@ -69,32 +75,25 @@ export class AreaLayerModel {
 	}
 
 	private get queryConfig() {
-		const props = this.props;
-		const { where, having, limit, order, qualify } = extractSQLProps(props);
+		return areaLayerSql.queries(this.props, this.sqlEnv, undefined).find((q) => q.role === 'data')
+			?.config;
+	}
 
-		const areaIdProcessed = processColumnExpression({ value: props.area_id }, this.dialect);
-		const valueProcessed = processColumnExpression({ value: props.value }, this.dialect);
+	/**
+	 * AreaLayer.svelte resolves variables (resolveAreaLayerSqlInputs) before props
+	 * reach this model, so the query is built from them with pass-through resolvers.
+	 */
+	private readonly queryDeps: ConstructorParameters<typeof Query>[1];
 
-		const columns = [areaIdProcessed, valueProcessed];
-
-		if (props.tooltip_fields) {
-			for (const field of props.tooltip_fields) {
-				const fieldProcessed = processColumnExpression({ value: field }, this.dialect);
-				columns.push(fieldProcessed);
-			}
-		}
-
-		return {
-			tableExpressionName: props.data,
-			columns,
-			filterIds: props.filters ?? [],
-			where,
-			having,
-			qualify,
-			order,
-			limit,
-			date_range: props.date_range
-		};
+	private get sqlEnv(): ComponentSqlEnv {
+		return componentSqlEnv({
+			variableProcessor: null,
+			dialect: this.dialect,
+			metricsCatalog: this.metricsCatalog,
+			projectSettings: extract(this.queryDeps.projectSettings),
+			filterContexts: this.queryDeps.filterContexts ?? [],
+			inlineQueries: this.queryDeps.inlineQueries
+		});
 	}
 
 	get data() {

@@ -6,8 +6,6 @@
 	import { getRepeatContext } from '../repeat/repeat-context';
 	import { getQueryInfoContext } from '../../../query-info-context.svelte';
 	import { getComponentWrapperContext } from '../../common/component-wrapper-context';
-	import { processFilterIds } from '../../common/sql-options';
-	import { processDateRange } from '../../common/date-options';
 	import { getPageFiltersContext } from '../../../page-filters-context';
 	import { getInlineQueriesContext } from '../../common/inline-queries';
 	import { resolveCatalogTable } from '../../../metadata/resolve-table';
@@ -23,8 +21,8 @@
 	import { setDimensionGridContext } from './dimension-grid-context';
 	import type { DimensionGridFilter } from './DimensionGridFilter.svelte';
 	import { Label } from '../../../shadcn/components/ui/label';
-	import { escapeSqlValue } from '../../../sql-dialect';
-	import { buildDimensionGridQuery } from './build-dimension-grid-sql';
+	import { dimensionGridSql, detectDimensions, type DimensionGridSqlProps } from './sql';
+	import { stableQueries, componentSqlEnv } from '../../component-sql';
 	import { untrack } from 'svelte';
 
 	const props: UserComponentProps<typeof schema> = $props();
@@ -64,39 +62,28 @@
 		return new VariableProcessor(filterContexts, inlineQueries);
 	});
 
-	const { resolveText, resolveSql } = $derived(createResolvers(variableProcessor));
+	const getProjectSettings = getProjectSettingsContext();
+	const env = $derived(
+		componentSqlEnv({
+			variableProcessor: variableProcessor,
+			dialect: connection.dialect,
+			metricsCatalog: undefined,
+			projectSettings: getProjectSettings(),
+			filterContexts: [repeatFilters, pageFilters],
+			inlineQueries,
+			tableColumns
+		})
+	);
+	const { resolveText } = $derived(env.resolvers);
 
 	// Resolved props
 	const id = $derived(props.id);
 	const table = $derived(resolveText(props.data));
-	const tableExpression = $derived.by(() => {
-		if (!table) return '';
-		if (inlineQueries) {
-			try {
-				return inlineQueries.getInterpolated(table, connection.dialect) ?? table;
-			} catch {
-				return table;
-			}
-		}
-		return table;
-	});
-	const explicitDimensions = $derived(props.dimensions);
-	const metric = $derived(resolveSql(props.metric) ?? 'count(*)');
 	const metricLabel = $derived(resolveText(props.metric_label));
 	const fmt = $derived(resolveText(props.fmt));
-	const limit = $derived(props.limit ?? 10);
-	const filterIds = $derived(props.filters);
 	const multiple = $derived(props.multiple ?? true);
 	const title = $derived(resolveText(props.title));
 	const subtitle = $derived(resolveText(props.subtitle));
-	const where = $derived(resolveSql(props.where));
-	const resolvedDateRange = $derived.by(() => {
-		if (!props.date_range) return undefined;
-		return {
-			...props.date_range,
-			range: resolveText(props.date_range.range)
-		};
-	});
 
 	// Get filter instance
 	let filter: DimensionGridFilter | undefined = $derived(
@@ -105,31 +92,20 @@
 
 	const hasValidationErrors = $derived(hasBlockingErrors());
 
-	// Auto-detect dimensions from metadata if not explicitly provided
-	const detectedDimensions = $derived.by(() => {
-		if (explicitDimensions && Array.isArray(explicitDimensions) && explicitDimensions.length > 0) {
-			return explicitDimensions.filter((d): d is string => typeof d === 'string');
-		}
-
-		if (!table) return [];
-
-		// Try to get columns from metadata. Resolve like charts/validation — strip a `connection:`
-		// prefix, then case-insensitive + schema-aware — so auto-detecting dimensions from a bare
-		// lowercase `partners` finds `PUBLIC.PARTNERS` on Snowflake (else the grid renders empty).
+	// The catalog's columns for `data`, for auto-detecting dimensions. Resolve like
+	// charts/validation — strip a `connection:` prefix, then case-insensitive + schema-aware —
+	// so auto-detecting dimensions from a bare lowercase `partners` finds `PUBLIC.PARTNERS` on
+	// Snowflake (else the grid renders empty).
+	function tableColumns(table: string) {
 		const catalogTableName = inlineQueries?.splitConnectionPrefix(table).table ?? table;
 		const tableMetadata =
 			(metadata ? resolveCatalogTable(metadata, catalogTableName) : undefined) ??
 			inlineQueryMetadata?.getTable(catalogTableName);
-		if (!tableMetadata) return [];
+		return tableMetadata?.columns;
+	}
 
-		// Find string columns (jsType contains 'string')
-		const stringColumns = tableMetadata.columns
-			.filter((col) => col.jsType.toLowerCase().includes('string'))
-			.map((col) => col.name)
-			.slice(0, 5); // Limit to 5 dimensions by default
-
-		return stringColumns;
-	});
+	// Auto-detect dimensions from metadata if not explicitly provided
+	const detectedDimensions = $derived(detectDimensions(props.dimensions, table, tableColumns));
 
 	// Update filter attributes with detected dimensions
 	$effect(() => {
@@ -140,85 +116,14 @@
 		}
 	});
 
-	// Build base WHERE clause (shared across all dimension queries)
-	const baseWhereClause = $derived.by(() => {
-		const conditions: string[] = [];
-
-		// Add external filter SQL from filterIds
-		const filterSql = processFilterIds(filterIds, [repeatFilters, pageFilters], connection.dialect);
-		if (filterSql) conditions.push(`(${filterSql})`);
-
-		// Add user's WHERE clause
-		if (where) conditions.push(`(${where})`);
-
-		// Add date range filter
-		if (resolvedDateRange && resolvedDateRange.range && resolvedDateRange.range !== 'all time') {
-			const settings = extract(projectSettings, DEFAULT_PROJECT_SETTINGS);
-			const processed = processDateRange(
-				resolvedDateRange.range,
-				resolvedDateRange.date,
-				new Date(),
-				settings.first_day_of_week,
-				connection.dialect
-			);
-			if (processed.whereClause) conditions.push(`(${processed.whereClause})`);
-		}
-
-		return conditions.length > 0 ? conditions.join(' AND ') : undefined;
-	});
-
-	// Build cross-filter WHERE clause from OTHER dimensions' selections
-	function getCrossFilterClause(excludeDimension: string): string | undefined {
-		if (!filter?.value) return undefined;
-
-		const conditions: string[] = [];
-
-		for (const [dim, values] of Object.entries(filter.value)) {
-			// Skip the dimension we're querying for
-			if (dim === excludeDimension) continue;
-			// Keys come from a URL param, so only detected dimensions may reach the SQL.
-			if (!detectedDimensions.includes(dim)) continue;
-
-			const valuesArray = Array.isArray(values) ? values : [values];
-			if (valuesArray.length === 0) continue;
-
-			// Check for null values (represented as empty string or special marker)
-			const hasNull = valuesArray.some((v) => v === '' || v === null);
-			const nonNullValues = valuesArray.filter((v) => v !== '' && v !== null);
-
-			const parts: string[] = [];
-			if (nonNullValues.length > 0) {
-				const escaped = nonNullValues
-					.map((v) => `'${escapeSqlValue(String(v), connection.dialect)}'`)
-					.join(', ');
-				parts.push(`${dim} IN (${escaped})`);
-			}
-			if (hasNull) {
-				parts.push(`${dim} IS NULL`);
-			}
-
-			if (parts.length > 0) {
-				conditions.push(`(${parts.join(' OR ')})`);
-			}
-		}
-
-		return conditions.length > 0 ? conditions.join(' AND ') : undefined;
-	}
+	const keepStable = stableQueries<string>();
+	const queries = $derived(
+		keepStable(hasValidationErrors ? [] : dimensionGridSql.queries(props, env, filter?.value))
+	);
 
 	// Build SQL query for a single dimension
 	function buildDimensionQuery(dimension: string): string | undefined {
-		if (!table || !tableExpression || hasValidationErrors) return undefined;
-
-		return buildDimensionGridQuery({
-			tableExpression,
-			dimension,
-			metric,
-			limit,
-			baseWhereClause,
-			crossFilterClause: getCrossFilterClause(dimension),
-			selectedValues: filter?.getDimensionValue(dimension) ?? [],
-			dialect: connection.dialect
-		});
+		return queries.find((q) => q.role === `dimension:${dimension}`)?.config;
 	}
 
 	// Create queries for each dimension

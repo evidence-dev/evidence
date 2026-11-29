@@ -11,10 +11,7 @@
 	import { getComponentWrapperContext } from '../../common/component-wrapper-context';
 	import { cn } from '../../../shadcn/utils';
 	import { getDefaultConnection } from '../../../QueryService.context';
-	import type { SQLProps } from '../../common/sql-options';
-	import { extractSQLProps } from '../../common/sql-options';
 	import { processColumnExpression } from '../../common/sql-expression-utils';
-	import { buildWaterfallChartSQLConfig } from './build-waterfall-chart-sql';
 	import { getQueryInfoContext } from '../../../query-info-context.svelte';
 	import { getRepeatContext } from '../repeat/repeat-context';
 	import { Query } from '../../../Query.svelte';
@@ -23,18 +20,20 @@
 	import { getInlineQueriesContext } from '../../common/inline-queries';
 	import { VariableProcessor } from '../../../filter-variables/VariableProcessor';
 	import { createResolvers } from '../../common/use-variable-processing';
+	import { stableQueries, componentSqlEnv } from '../../component-sql';
+	import { waterfallChartSql, resolveWaterfallChartSqlInputs } from './sql';
+	import type { SQLProps, SQLQueryConfig } from '../../common/sql-options';
+	import { getMetricsCatalogContext } from '../../../metrics/metrics-catalog';
 	import { getProjectSettingsContext } from '../../../project-settings.context';
 	import { getAutoRefreshContext } from '../../../auto-refresh.context.svelte';
 	import { mergeEchartsOptions } from '../../common/echarts-options-attributes';
-	import { getDefaultFormatForDateGrain, type DateGrain } from '../../common/date-options';
+	import { getDefaultFormatForDateGrain } from '../../common/date-options';
 	import { coerceBoolean, coerceNumber } from '../../common/process-variables';
 	import { getElevatedChartTooltipCss } from '../../common/chart-tooltip-elevation';
 	import {
-		resolveTooltipFields,
 		extractTooltipExtras,
 		escapeHtml,
-		renderTooltipExtras,
-		type TooltipField
+		renderTooltipExtras
 	} from '../../common/tooltip-fields';
 	import { getThemeContext } from '../../../theme/theme.context.svelte';
 	import { getThemeToken } from '../../../theme/get-theme-token';
@@ -83,7 +82,6 @@
 
 	const props: Props = $props();
 	const height = $derived(props.height);
-	const filterIds = $derived(props.filters);
 	const chart_options = $derived(props.chart_options);
 	const legend_location = $derived(props.legend_location ?? 'top');
 	const showConnectors = $derived(props.connectors ?? true);
@@ -91,14 +89,6 @@
 	const totalsList = $derived((props.totals ?? []).map((t) => String(t)));
 
 	const hasValidationErrors = $derived(hasBlockingErrors());
-
-	const {
-		where: rawWhere,
-		having: rawHaving,
-		limit,
-		order: rawOrder,
-		qualify: rawQualify
-	} = $derived.by(() => extractSQLProps(props));
 
 	const connection = getDefaultConnection();
 	const repeatFilters = getRepeatContext()?.filters;
@@ -115,15 +105,25 @@
 		return new VariableProcessor(filterContexts, inlineQueries);
 	});
 
-	const { resolveText, resolveColumn, resolveSql, resolveBoolean } = $derived(
-		createResolvers(variableProcessor)
+	const metricsCatalog = getMetricsCatalogContext();
+	const env = $derived(
+		componentSqlEnv({
+			variableProcessor: variableProcessor,
+			dialect: connection.dialect,
+			metricsCatalog,
+			projectSettings: getProjectSettings(),
+			filterContexts: [repeatFilters, pageFilters],
+			inlineQueries
+		})
 	);
+	const { resolveText, resolveBoolean } = $derived(env.resolvers);
 
-	const tableName = $derived(resolveText(props.data));
-	const x = $derived(resolveColumn(props.x));
-	const y = $derived(resolveColumn(props.y));
-	const barType = $derived(resolveColumn(props.bar_type));
-	const breakdown = $derived(resolveColumn(props.breakdown));
+	const sqlInputs = $derived(resolveWaterfallChartSqlInputs(props, env));
+
+	const x = $derived(sqlInputs.x);
+	const y = $derived(sqlInputs.y);
+	const barType = $derived(sqlInputs.barType);
+	const breakdown = $derived(sqlInputs.breakdown);
 	const breakdownLimit = $derived(props.breakdown_limit);
 	const title = $derived(resolveText(props.title) || '');
 	const subtitle = $derived(resolveText(props.subtitle) || '');
@@ -131,23 +131,13 @@
 	const info_link = $derived(resolveText(props.info_link) || '');
 	const info_link_title = $derived(resolveText(props.info_link_title) || '');
 	const totalLabel = $derived(resolveText(props.total_label) || t('common.total'));
-	const where = $derived(resolveSql(props.where) ?? rawWhere);
-	const having = $derived(resolveSql(props.having) ?? rawHaving);
-	const order = $derived(resolveSql(props.order) ?? rawOrder);
-	const qualify = $derived(resolveSql(props.qualify) ?? rawQualify);
-	const resolvedDateRange = $derived(resolveText(props.date_range) ?? props.date_range);
-	const date_grain = $derived(resolveText(props.date_grain) as DateGrain | undefined);
+	const date_grain = $derived(sqlInputs.date_grain);
 	const x_fmt = $derived(resolveText(props.x_fmt));
 	const y_fmt = $derived(resolveText(props.y_fmt));
 	const showLegend = $derived(resolveBoolean(props.legend) ?? true);
 	const x_axis_options = $derived(resolveText(props.x_axis_options));
 	const y_axis_options = $derived(resolveText(props.y_axis_options));
-	const resolvedTooltipFields = $derived(
-		resolveText(props.tooltip_fields) as TooltipField[] | undefined
-	);
-	const processedTooltip = $derived(
-		resolveTooltipFields(resolvedTooltipFields, connection.dialect)
-	);
+	const processedTooltip = $derived(sqlInputs.tooltip);
 
 	const xProcessed = $derived(
 		processColumnExpression(
@@ -168,29 +158,11 @@
 	const barTypeColumn = $derived(barTypeProcessed?.alias);
 	const breakdownColumn = $derived(breakdownProcessed?.alias);
 
-	const queryConfig = $derived.by(() => {
-		if (hasValidationErrors || !tableName) return;
-
-		return buildWaterfallChartSQLConfig({
-			data: tableName,
-			x,
-			y,
-			bar_type: barType,
-			breakdown,
-			date_grain,
-			x_sort: props.x_sort,
-			filters: filterIds,
-			where,
-			having,
-			qualify,
-			order,
-			limit,
-			date_range: resolvedDateRange,
-			firstDayOfWeek: projectSettings.first_day_of_week,
-			dialect: connection.dialect,
-			tooltipFieldColumns: processedTooltip.columns
-		});
-	});
+	const keepStable = stableQueries<SQLQueryConfig>();
+	const queries = $derived(
+		keepStable(hasValidationErrors ? [] : waterfallChartSql.queries(props, env, undefined))
+	);
+	const queryConfig = $derived(queries.find((q) => q.role === 'data')?.config);
 
 	const autoRefreshCtx = getAutoRefreshContext();
 	const query = new Query(

@@ -2,7 +2,9 @@
 	import { getDefaultConnection } from '../../../../../../QueryService.context';
 	import { getRepeatContext } from '../../../../repeat/repeat-context';
 	import { Query } from '../../../../../../Query.svelte';
-	import { processColumnExpression } from '../../../../../common/sql-expression-utils';
+	import type { SQLQueryConfig } from '../../../../../common/sql-options';
+	import { stableQueries, componentSqlEnv } from '../../../../../component-sql';
+	import { referenceAreaSql } from './sql';
 	import { getRowValue } from '../getRowValue';
 	import ReferenceAreaStatic from './ReferenceAreaStatic.svelte';
 	import type { ReferenceAreaDynamicProps } from './types';
@@ -15,7 +17,6 @@
 	import { onMount } from 'svelte';
 
 	const props: ReferenceAreaDynamicProps = $props();
-	const data = $derived(props.data);
 	const label = $derived(props.label);
 	const x_min = $derived(props.x_min);
 	const x_max = $derived(props.x_max);
@@ -34,30 +35,21 @@
 		if (filterContexts.length === 0 || !inlineQueries) return null;
 		return new VariableProcessor(filterContexts, inlineQueries);
 	});
-	const { resolveSql } = $derived(createResolvers(variableProcessor));
-	const where = $derived(resolveSql(props.where) ?? props.where);
+	const getProjectSettings = getProjectSettingsContext();
+	const env = $derived(
+		componentSqlEnv({
+			variableProcessor: variableProcessor,
+			dialect: connection.dialect,
+			metricsCatalog: undefined,
+			projectSettings: getProjectSettings(),
+			filterContexts: [repeatFilters, pageFilters],
+			inlineQueries
+		})
+	);
 
-	// Convert columns to processed column expressions
-	const processedColumns = $derived.by(() => {
-		const columns = [];
-		if (label) columns.push(processColumnExpression({ value: label }, connection.dialect));
-		if (x_min) columns.push(processColumnExpression({ value: x_min }, connection.dialect));
-		if (x_max) columns.push(processColumnExpression({ value: x_max }, connection.dialect));
-		if (y_min) columns.push(processColumnExpression({ value: y_min }, connection.dialect));
-		if (y_max) columns.push(processColumnExpression({ value: y_max }, connection.dialect));
-		return columns;
-	});
-
-	const queryConfig = $derived.by(() => {
-		if (processedColumns.length === 0) return;
-
-		return {
-			tableExpressionName: data,
-			columns: processedColumns,
-			filterIds: props.filters,
-			where
-		};
-	});
+	const keepStable = stableQueries<SQLQueryConfig>();
+	const queries = $derived(keepStable(referenceAreaSql.queries(props, env, undefined)));
+	const queryConfig = $derived(queries.find((q) => q.role === 'reference')?.config);
 	const query = new Query(() => queryConfig, {
 		connection,
 		filterContexts: [repeatFilters, pageFilters],

@@ -4,7 +4,7 @@
 	import { Query } from '../../../Query.svelte';
 	import { getDefaultConnection } from '../../../QueryService.context';
 	import { getRepeatContext } from './repeat-context';
-	import { processFilterIds } from '../../common/sql-options';
+	import type { SQLQueryConfig } from '../../common/sql-options';
 	import { flip } from 'svelte/animate';
 	import { slide, fly } from 'svelte/transition';
 	import RepeatChild from './RepeatChild.svelte';
@@ -17,10 +17,8 @@
 	import { getPrintModeContext } from '../../../print-mode.context';
 	import { getQueryInfoContext } from '../../../query-info-context.svelte';
 	import { getNodeContext } from '../../Renderer/node-context';
-	import {
-		buildRepeatQueryConfig,
-		resolveRepeatColumnExpression
-	} from './build-repeat-query-config';
+	import { repeatSql, resolveRepeatSqlInputs, type RepeatSqlProps } from './sql';
+	import { stableQueries, componentSqlEnv } from '../../component-sql';
 
 	const props: UserComponentProps<typeof schema> = $props();
 
@@ -39,36 +37,26 @@
 		return new VariableProcessor(filterContexts, inlineQueries);
 	});
 
-	const { resolveText, resolveColumn, resolveSql } = $derived(createResolvers(variableProcessor));
+	const getProjectSettings = getProjectSettingsContext();
+	const env = $derived(
+		componentSqlEnv({
+			variableProcessor: variableProcessor,
+			dialect: connection.dialect,
+			metricsCatalog: undefined,
+			projectSettings: getProjectSettings(),
+			filterContexts: [parentRepeatFilters, pageFilters],
+			inlineQueries
+		})
+	);
 
 	// Resolved props
 	const id = $derived(props.id);
-	const data = $derived(resolveText(props.data));
-	const column = $derived(
-		resolveRepeatColumnExpression(props.column, resolveColumn, connection.dialect)
-	);
+	const column = $derived(resolveRepeatSqlInputs(props, env).column);
 	const children = $derived(props.children);
-	const filters = $derived(props.filters ?? []);
-	const where = $derived(resolveSql(props.where));
 
-	// Process filter conditions
-	const filterConditions = $derived.by(() => {
-		return processFilterIds(filters, [parentRepeatFilters, pageFilters], connection.dialect);
-	});
-
-	const queryConfig = $derived.by(() => {
-		if (!data || !column || !id) {
-			return;
-		}
-
-		return buildRepeatQueryConfig({
-			data,
-			column,
-			filterConditions,
-			where,
-			dialect: connection.dialect
-		});
-	});
+	const keepStable = stableQueries<SQLQueryConfig>();
+	const queries = $derived(keepStable(repeatSql.queries(props, env, undefined)));
+	const queryConfig = $derived(queries.find((q) => q.role === 'data')?.config);
 	const query = new Query(() => queryConfig, {
 		connection,
 		filterContexts: [parentRepeatFilters, pageFilters],

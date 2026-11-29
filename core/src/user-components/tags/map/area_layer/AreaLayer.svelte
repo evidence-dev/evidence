@@ -11,6 +11,7 @@
 	import { getInlineQueriesContext } from '../../../common/inline-queries';
 	import { VariableProcessor } from '../../../../filter-variables/VariableProcessor';
 	import { createResolvers } from '../../../common/use-variable-processing';
+	import { resolveAreaLayerSqlInputs } from './sql';
 
 	export type AreaLayerUserProps = UserComponentProps<typeof schema> & SQLProps;
 	export type AreaLayerProps = AreaLayerUserProps;
@@ -34,18 +35,16 @@
 		return new VariableProcessor(filterContexts, inlineQueries);
 	});
 
-	const { resolveText, resolveColumn } = $derived(createResolvers(variableProcessor));
+	const resolvers = $derived(createResolvers(variableProcessor));
+	const { resolveText } = $derived(resolvers);
 
 	// Create processed props getter for the model
 	const processedProps = $derived.by(() => ({
 		...props,
-		data: resolveText(props.data) ?? props.data,
-		area_id: resolveColumn(props.area_id) ?? props.area_id,
-		value: resolveColumn(props.value) ?? props.value,
+		...resolveAreaLayerSqlInputs(props, { resolvers }),
 		value_fmt: resolveText(props.value_fmt) ?? props.value_fmt,
 		legend_label: resolveText(props.legend_label) ?? props.legend_label,
-		data_labels: resolveText(props.data_labels) ?? props.data_labels,
-		date_range: resolveText(props.date_range) ?? props.date_range
+		data_labels: resolveText(props.data_labels) ?? props.data_labels
 	}));
 
 	const mapContext = getMapContext();

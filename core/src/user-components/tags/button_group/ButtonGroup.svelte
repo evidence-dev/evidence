@@ -12,8 +12,10 @@
 	import { getComponentWrapperContext } from '../../common/component-wrapper-context';
 	import Info from '../info/Info.svelte';
 	import formatTitle from '../../formatTitle';
-	import { processColumnExpression } from '../../common/sql-expression-utils';
-	import { extractSQLProps } from '../../common/sql-options';
+	import type { SQLQueryConfig } from '../../common/sql-options';
+	import { buttonGroupSql } from './sql';
+	import { stableQueries, componentSqlEnv } from '../../component-sql';
+	import { getMetricsCatalogContext } from '../../../metrics/metrics-catalog';
 	import { getPageFiltersContext } from '../../../page-filters-context';
 	import { getInlineQueriesContext } from '../../common/inline-queries';
 	import { setupRenderReadiness } from '../../../readiness.svelte';
@@ -49,14 +51,24 @@
 		return new VariableProcessor(filterContexts, inlineQueries);
 	});
 
-	const { resolveText, resolveColumn, resolveSql } = $derived(createResolvers(variableProcessor));
+	const metricsCatalog = getMetricsCatalogContext();
+	const getProjectSettings = getProjectSettingsContext();
+	const env = $derived(
+		componentSqlEnv({
+			variableProcessor: variableProcessor,
+			dialect: connection.dialect,
+			metricsCatalog,
+			projectSettings: getProjectSettings(),
+			filterContexts: [repeatFilters, pageFilters],
+			inlineQueries
+		})
+	);
+	const { resolveText, resolveColumn } = $derived(env.resolvers);
 
 	// Resolved props
 	const id = $derived(props.id);
 	const table = $derived(resolveText(props.data));
 	const valueColumn = $derived(resolveColumn(props.value_column));
-	const labelColumn = $derived(resolveColumn(props.label_column));
-	const filterIds = $derived(props.filters);
 	const title = $derived(resolveText(props.title));
 	const info = $derived(resolveText(props.info));
 	const multiple = $derived(props.multiple);
@@ -80,66 +92,17 @@
 	);
 	const wrapperStyle = $derived(maxHeight != null ? `max-height: ${maxHeight}px;` : undefined);
 
-	// Extract SQL props
-	const { where: rawWhere, order: rawOrder } = $derived.by(() => extractSQLProps(props));
-	const where = $derived(resolveSql(props.where) ?? rawWhere);
-	const order = $derived(resolveSql(props.order) ?? rawOrder);
-	const resolvedDateRange = $derived.by(() => {
-		if (!props.date_range) return undefined;
-		return {
-			...props.date_range,
-			range: resolveText(props.date_range.range)
-		};
-	});
-
 	let filter: Filter<string | string[]> | undefined = $derived(
 		id ? (pageFilters?.get(id) as Filter<string | string[]> | undefined) : undefined
 	);
 
 	const hasValidationErrors = $derived(hasBlockingErrors());
 
-	// Define the query config with processed columns
-	const queryConfig = $derived.by(() => {
-		if (hasValidationErrors) {
-			return;
-		}
-
-		// Only run query if we have both data and value_column
-		if (!table || !valueColumn) {
-			return;
-		}
-
-		// Dedup via GROUP BY: inline DISTINCT emits `GROUP BY DISTINCT`, which Cube rejects.
-		const valueProcessed = processColumnExpression(
-			{ value: `${valueColumn} as value` },
-			connection.dialect
-		);
-
-		const columns = [valueProcessed];
-
-		if (labelColumn) {
-			const labelProcessed = processColumnExpression(
-				{ value: `${labelColumn} as label` },
-				connection.dialect
-			);
-			columns.push(labelProcessed);
-		}
-
-		// Build base WHERE clause to filter out nulls
-		const baseWhere = `${valueColumn} IS NOT NULL`;
-
-		// Combine with custom where clause if provided
-		const combinedWhere = where ? `${baseWhere} AND (${where})` : baseWhere;
-
-		return {
-			tableExpressionName: table ?? '',
-			columns: columns,
-			filterIds: filterIds,
-			where: combinedWhere,
-			date_range: resolvedDateRange,
-			order: order ?? valueColumn
-		};
-	});
+	const keepStable = stableQueries<SQLQueryConfig>();
+	const queries = $derived(
+		keepStable(hasValidationErrors ? [] : buttonGroupSql.queries(props, env, undefined))
+	);
+	const queryConfig = $derived(queries.find((q) => q.role === 'options')?.config);
 
 	const optionsQuery = new Query<{ value: string; label?: string }>(() => queryConfig, {
 		connection,

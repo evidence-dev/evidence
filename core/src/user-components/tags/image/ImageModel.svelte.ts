@@ -8,9 +8,9 @@ import {
 	type UserComponentModelInit
 } from '../../UserComponentModel';
 import type { SQLQueryConfig } from '../../common/sql-options';
-import { extractSQLProps } from '../../common/sql-options';
 import { processColumnExpression } from '../../common/sql-expression-utils';
-import { buildImageSQLConfig } from './build-image-sql';
+import { imageSql, resolveImageSqlInputs } from './sql';
+import { stableQueries } from '../../component-sql';
 
 type ImageAttributes = UserComponentProps<typeof schema>;
 
@@ -39,39 +39,26 @@ export class ImageModel extends UserComponentModel<ImageModelGenerics> {
 		);
 	}
 
-	readonly isDataDriven = $derived(Boolean(this.attributes.data));
-
-	// Resolve attributes with variable interpolation
-	readonly resolvedData = $derived(this.resolveText(this.attributes.data));
-	readonly resolvedColumn = $derived(this.resolveColumn(this.attributes.column));
-	readonly resolvedDarkColumn = $derived(this.resolveColumn(this.attributes.dark_column));
-	readonly resolvedDescriptionColumn = $derived(
-		this.resolveColumn(this.attributes.description_column)
-	);
-	readonly resolvedWhere = $derived(this.resolveSql(this.attributes.where));
+	readonly sqlInputs = $derived(resolveImageSqlInputs(this.attributes, this.sqlEnv));
+	readonly isDataDriven = $derived(this.sqlInputs.isDataDriven);
+	readonly resolvedData = $derived(this.sqlInputs.data);
+	readonly resolvedColumn = $derived(this.sqlInputs.column);
+	readonly resolvedDarkColumn = $derived(this.sqlInputs.darkColumn);
+	readonly resolvedDescriptionColumn = $derived(this.sqlInputs.descriptionColumn);
+	readonly resolvedWhere = $derived(this.sqlInputs.where);
 	readonly resolvedUrl = $derived(this.resolveText(this.attributes.url));
 	readonly resolvedDarkUrl = $derived(this.resolveText(this.attributes.dark_url));
 	readonly resolvedDescription = $derived(this.resolveText(this.attributes.description));
 
-	readonly queryConfig: SQLQueryConfig | undefined = $derived.by(() => {
-		if (!this.isDataDriven || this.hasBlockingError) return undefined;
-		if (!this.resolvedData || !this.resolvedColumn) return undefined;
-
-		const sqlProps = extractSQLProps(this.attributes);
-
-		return buildImageSQLConfig({
-			data: this.resolvedData,
-			column: this.resolvedColumn,
-			dark_column: this.resolvedDarkColumn,
-			description_column: this.resolvedDescriptionColumn,
-			where: this.resolvedWhere,
-			qualify: sqlProps.qualify,
-			order: sqlProps.order,
-			filters: this.attributes.filters,
-			limit: this.attributes.limit,
-			dialect: this.deps.connection.dialect
-		});
-	});
+	#keepStable = stableQueries<SQLQueryConfig>();
+	readonly queries = $derived(
+		this.#keepStable(
+			this.hasBlockingError ? [] : imageSql.queries(this.attributes, this.sqlEnv, undefined)
+		)
+	);
+	readonly queryConfig: SQLQueryConfig | undefined = $derived(
+		this.queries.find((q) => q.role === 'data')?.config
+	);
 
 	private readonly firstRow: AnyRowType | undefined = $derived.by(
 		() => this.query.result?.rows?.[0]

@@ -3,7 +3,10 @@ import type * as maplibregl from 'maplibre-gl';
 import { loadMapGL, getLabelInsertionId, MAP_POINT_ROW_LIMIT } from '../map-gl';
 import { Query } from '../../../../Query.svelte';
 import { processColumnExpression } from '../../../common/sql-expression-utils';
-import { extractSQLProps } from '../../../common/sql-options';
+import { componentSqlEnv, type ComponentSqlEnv } from '../../../component-sql';
+import { extract } from 'runed';
+import type { MetricsCatalog } from '../../../../metrics/metrics-catalog';
+import { heatmapLayerSql } from './sql';
 import { logger } from '../../../../shims/logger';
 import type { SqlDialect } from '../../../../sql-dialect';
 import { resolveDeprecatedAttribute } from '../../../common/resolve-deprecated-attribute';
@@ -28,6 +31,7 @@ export class HeatmapLayerModel {
 	public definitionIndex: number;
 
 	private dialect: SqlDialect;
+	private metricsCatalog: MetricsCatalog | undefined;
 
 	constructor(
 		propsGetter: () => HeatmapLayerProps,
@@ -38,7 +42,9 @@ export class HeatmapLayerModel {
 		this.layerId = `heatmap-layer-${Math.random().toString(36).substr(2, 9)}`;
 		this.sourceId = `heatmap-source-${Math.random().toString(36).substr(2, 9)}`;
 		this.definitionIndex = definitionIndex;
+		this.queryDeps = options;
 		this.dialect = options.connection.dialect;
+		this.metricsCatalog = options.metricsCatalog;
 		// Same map carve-out as point_layer: honor explicit limits up to the map cap.
 		this.query = new Query(() => this.queryConfig, options, {
 			maxUserLimit: MAP_POINT_ROW_LIMIT
@@ -50,37 +56,23 @@ export class HeatmapLayerModel {
 	}
 
 	private get queryConfig() {
-		const props = this.props;
-		const { where, having, limit, order, qualify } = extractSQLProps(props);
+		return heatmapLayerSql
+			.queries(this.props, this.sqlEnv, undefined)
+			.find((q) => q.role === 'data')?.config;
+	}
 
-		const columns = [
-			processColumnExpression({ value: props.lat }, this.dialect),
-			processColumnExpression({ value: props.lng }, this.dialect)
-		];
+	/** heatmap_layer resolves no variables (see heatmapLayerSql), so no processor. */
+	private readonly queryDeps: ConstructorParameters<typeof Query>[1];
 
-		if (props.weight) {
-			const weightProcessed = processColumnExpression({ value: props.weight }, this.dialect);
-			columns.push(weightProcessed);
-		}
-
-		return {
-			tableExpressionName: props.data,
-			columns,
-			filterIds: props.filters ?? [],
-			where,
-			having,
-			qualify,
-			order,
-			// Clamp to the map cap (see point_layer) so an over-large limit is
-			// honored at the ceiling instead of falling back to 2k sampling.
-			limit: limit !== undefined ? Math.min(limit, MAP_POINT_ROW_LIMIT) : limit,
-			date_range: props.date_range,
-			fillProps: {
-				useFill: false,
-				series: '',
-				xColumn: ''
-			}
-		};
+	private get sqlEnv(): ComponentSqlEnv {
+		return componentSqlEnv({
+			variableProcessor: null,
+			dialect: this.dialect,
+			metricsCatalog: this.metricsCatalog,
+			projectSettings: extract(this.queryDeps.projectSettings),
+			filterContexts: this.queryDeps.filterContexts ?? [],
+			inlineQueries: this.queryDeps.inlineQueries
+		});
 	}
 
 	get data() {

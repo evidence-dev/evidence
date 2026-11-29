@@ -16,7 +16,10 @@
 	import { getDefaultConnection } from '../../../QueryService.context';
 	import { getQueryInfoContext } from '../../../query-info-context.svelte';
 	import { getComponentWrapperContext } from '../../common/component-wrapper-context';
-	import { processColumnExpression } from '../../common/sql-expression-utils';
+	import type { SQLQueryConfig } from '../../common/sql-options';
+	import { sliderSql } from './sql';
+	import { stableQueries, componentSqlEnv } from '../../component-sql';
+	import { getMetricsCatalogContext } from '../../../metrics/metrics-catalog';
 	import { getProjectSettingsContext } from '../../../project-settings.context';
 	import { setupRenderReadiness } from '../../../readiness.svelte';
 	import { getInlineQueriesContext } from '../../common/inline-queries';
@@ -46,9 +49,19 @@
 		return new VariableProcessor(filterContexts, inlineQueries);
 	});
 
-	const { resolveText, resolveColumn, resolveNumber } = $derived(
-		createResolvers(variableProcessor)
+	const metricsCatalog = getMetricsCatalogContext();
+	const getProjectSettings = getProjectSettingsContext();
+	const env = $derived(
+		componentSqlEnv({
+			variableProcessor: variableProcessor,
+			dialect: connection.dialect,
+			metricsCatalog,
+			projectSettings: getProjectSettings(),
+			filterContexts: [repeatFilters, pageFilters],
+			inlineQueries
+		})
 	);
+	const { resolveText, resolveColumn, resolveNumber } = $derived(env.resolvers);
 
 	// Resolved props
 	const id = $derived(props.id);
@@ -66,54 +79,13 @@
 	const fmt = $derived(resolveText(props.fmt) ?? 'num');
 	const range = $derived(props.range ?? false);
 	const showInput = $derived(props.show_input ?? false);
-	const resolvedDateRange = $derived.by(() => {
-		if (!props.date_range) return undefined;
-		return {
-			...props.date_range,
-			range: resolveText(props.date_range.range)
-		};
-	});
 
 	// Query for min/max values when data and value are provided
-	const rangeQueryConfig = $derived.by(() => {
-		if (hasValidationErrors) {
-			return;
-		}
-
-		// Only run query if we have both data and value_column
-		if (!data || !valueColumn) {
-			return;
-		}
-
-		const valueProcessed = processColumnExpression(
-			{
-				value: valueColumn
-			},
-			connection.dialect
-		);
-
-		const minColumn = processColumnExpression(
-			{
-				value: `MIN(${valueProcessed.sqlWithoutAlias}) AS min_value`,
-				type: 'measure'
-			},
-			connection.dialect
-		);
-		const maxColumn = processColumnExpression(
-			{
-				value: `MAX(${valueProcessed.sqlWithoutAlias}) AS max_value`,
-				type: 'measure'
-			},
-			connection.dialect
-		);
-
-		return {
-			tableExpressionName: data,
-			columns: [minColumn, maxColumn],
-			where: `${valueProcessed.sqlWithoutAlias} IS NOT NULL`,
-			date_range: resolvedDateRange
-		};
-	});
+	const keepStable = stableQueries<SQLQueryConfig>();
+	const queries = $derived(
+		keepStable(hasValidationErrors ? [] : sliderSql.queries(props, env, undefined))
+	);
+	const rangeQueryConfig = $derived(queries.find((q) => q.role === 'range')?.config);
 
 	const rangeQuery = new Query<{ min_value: number; max_value: number }>(() => rangeQueryConfig, {
 		connection,

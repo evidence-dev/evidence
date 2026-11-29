@@ -6,7 +6,8 @@ import {
 	type UserComponentModelInit
 } from '../../UserComponentModel';
 import type { SQLQueryConfig } from '../../common/sql-options';
-import { extractSQLProps, generateSQLQuery } from '../../common/sql-options';
+import { generateSQLQuery } from '../../common/sql-options';
+import { downloadSql } from './sql';
 import type { QueryResult } from '../../interfaces/query-service';
 
 type DownloadAttributes = UserComponentProps<typeof schema>;
@@ -33,25 +34,13 @@ export class DownloadModel extends UserComponentModel<DownloadModelGenerics> {
 			this.resolvedData?.replace(/[^a-zA-Z0-9_-]/g, '_') ??
 			'data'
 	);
-	readonly resolvedWhere = $derived(this.resolveSql(this.attributes.where));
-
-	readonly queryConfig: SQLQueryConfig | undefined = $derived.by(() => {
-		if (this.hasBlockingError) {
-			return undefined;
-		}
-
-		const sqlProps = extractSQLProps(this.attributes);
-
-		return {
-			tableExpressionName: this.resolvedData,
-			columns: [], // Empty columns array means select all
-			filterIds: this.attributes.filters || [],
-			...sqlProps,
-			where: this.resolvedWhere, // Override where with resolved version
-			// Default to 2000 rows, but allow users to specify up to MAX_DOWNLOAD_LIMIT
-			limit: this.attributes.limit ?? 2000
-		};
-	});
+	// No Query (and so no debounce) here: it runs on click, so no stableQueries either.
+	readonly queries = $derived(
+		this.hasBlockingError ? [] : downloadSql.queries(this.attributes, this.sqlEnv, undefined)
+	);
+	readonly queryConfig: SQLQueryConfig | undefined = $derived(
+		this.queries.find((q) => q.role === 'data')?.config
+	);
 
 	async init(): Promise<void> {
 		// No automatic query execution - data is fetched on button click

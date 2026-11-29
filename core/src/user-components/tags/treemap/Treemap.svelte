@@ -10,10 +10,7 @@
 	import type { ECharts as EChartsInstance } from 'echarts';
 	import { cn } from '../../../shadcn/utils';
 	import { getDefaultConnection } from '../../../QueryService.context';
-	import type { SQLProps } from '../../common/sql-options';
-	import { extractSQLProps } from '../../common/sql-options';
 	import { processColumnExpression } from '../../common/sql-expression-utils';
-	import { buildTreemapSQLConfig } from './build-treemap-sql';
 	import { getQueryInfoContext } from '../../../query-info-context.svelte';
 	import { getRepeatContext } from '../repeat/repeat-context';
 	import { Query } from '../../../Query.svelte';
@@ -23,18 +20,18 @@
 	import { getInlineQueriesContext } from '../../common/inline-queries';
 	import { VariableProcessor } from '../../../filter-variables/VariableProcessor';
 	import { createResolvers } from '../../common/use-variable-processing';
+	import { stableQueries, componentSqlEnv } from '../../component-sql';
+	import { treemapSql, resolveTreemapSqlInputs } from './sql';
+	import type { SQLProps, SQLQueryConfig } from '../../common/sql-options';
 	import { getProjectSettingsContext } from '../../../project-settings.context';
 	import { getAutoRefreshContext } from '../../../auto-refresh.context.svelte';
 	import { mergeEchartsOptions } from '../../common/echarts-options-attributes';
 	import { getElevatedChartTooltipCss } from '../../common/chart-tooltip-elevation';
 	import {
-		resolveTooltipFields,
 		extractTooltipExtras,
 		escapeHtml,
-		renderTooltipExtras,
-		type TooltipField
+		renderTooltipExtras
 	} from '../../common/tooltip-fields';
-	import { resolveMetric, applyMetricDimension } from '../../../metrics/resolve-metric';
 	import { getMetricsCatalogContext } from '../../../metrics/metrics-catalog';
 
 	const localeContext = getLocaleContext();
@@ -49,22 +46,12 @@
 	const props: Props = $props();
 	const height = $derived(props.height);
 	const value_fmt = $derived(props.value_fmt);
-	const filterIds = $derived(props.filters);
 	const show_values = $derived(props.show_values);
 	const chart_options = $derived(props.chart_options);
 	const color_palette = $derived(chart_options?.color_palette);
 	const series_colors = $derived(chart_options?.series_colors);
 
 	const hasValidationErrors = $derived(hasBlockingErrors());
-
-	// Extract SQL props in a centralized way
-	const {
-		where: rawWhere,
-		having,
-		limit,
-		order,
-		qualify
-	} = $derived.by(() => extractSQLProps(props));
 
 	const connection = getDefaultConnection();
 	const repeatFilters = getRepeatContext()?.filters;
@@ -81,44 +68,38 @@
 		return new VariableProcessor(filterContexts, inlineQueries);
 	});
 
-	// 2. Create resolvers (same API as Model classes)
-	const { resolveText, resolveColumn, resolveSql } = $derived(createResolvers(variableProcessor));
-
-	// 3. Resolve props using appropriate resolver for each type
-	// `metric="revenue"` supplies base + aggregate SQL + format; the component
-	// keeps supplying category/group. `resolveMetric` returns undefined for the
-	// raw path so the fallbacks preserve existing behaviour.
 	const metricsCatalog = getMetricsCatalogContext();
-	const resolvedMetric = $derived(resolveText(props.metric));
-	const metricCompiled = $derived(
-		resolveMetric(metricsCatalog, resolvedMetric, connection.dialect)
+	const getProjectSettings = getProjectSettingsContext();
+	const env = $derived(
+		componentSqlEnv({
+			variableProcessor: variableProcessor,
+			dialect: connection.dialect,
+			metricsCatalog,
+			projectSettings: getProjectSettings(),
+			filterContexts: [repeatFilters, pageFilters],
+			inlineQueries
+		})
 	);
-	const resolvedTableName = $derived(metricCompiled?.base ?? resolveText(props.data));
-	const resolvedCategory = $derived(
-		applyMetricDimension(metricCompiled, resolveColumn(props.category))
-	);
-	const resolvedGroup = $derived(applyMetricDimension(metricCompiled, resolveColumn(props.group)));
-	const resolvedValue = $derived(metricCompiled?.valueExpression ?? resolveColumn(props.value));
+	const { resolveText } = $derived(env.resolvers);
+
+	const sqlInputs = $derived(resolveTreemapSqlInputs(props, env));
+
+	const metricCompiled = $derived(sqlInputs.metricCompiled);
+	const resolvedCategory = $derived(sqlInputs.category);
+	const resolvedGroup = $derived(sqlInputs.group);
+	const resolvedValue = $derived(sqlInputs.value);
 	const title = $derived(resolveText(props.title) ?? '');
 	const subtitle = $derived(resolveText(props.subtitle) ?? '');
 	const info = $derived(resolveText(props.info) ?? '');
 	const info_link = $derived(resolveText(props.info_link) ?? '');
 	const info_link_title = $derived(resolveText(props.info_link_title) ?? '');
-	const where = $derived(resolveSql(props.where) ?? rawWhere);
 	const effectiveValueFmt = $derived(
 		resolveText(props.value_fmt) ??
 			value_fmt ??
 			(metricCompiled ? metricCompiled.columnFormats[metricCompiled.name] : undefined) ??
 			'num'
 	);
-	// Process entire date_range object - recursively handles date and range properties
-	const resolvedDateRange = $derived(resolveText(props.date_range) ?? props.date_range);
-	const resolvedTooltipFields = $derived(
-		resolveText(props.tooltip_fields) as TooltipField[] | undefined
-	);
-	const processedTooltip = $derived(
-		resolveTooltipFields(resolvedTooltipFields, connection.dialect)
-	);
+	const processedTooltip = $derived(sqlInputs.tooltip);
 
 	// Process columns using the new system (with resolved variable values)
 	const categoryProcessed = $derived.by(() => {
@@ -139,30 +120,11 @@
 	const groupColumn = $derived(groupProcessed?.alias ?? null);
 	const valueColumn = $derived(valueProcessed.alias);
 
-	const queryConfig = $derived.by(() => {
-		if (hasValidationErrors) {
-			return;
-		}
-		// Metric mode makes `data`/`value` optional in the schema — guard so we
-		// never build a query with missing pieces. Validation surfaces the fix.
-		if (!resolvedTableName || !resolvedValue) return;
-
-		return buildTreemapSQLConfig({
-			data: resolvedTableName,
-			category: resolvedCategory,
-			value: resolvedValue,
-			group: resolvedGroup,
-			filters: filterIds,
-			where,
-			date_range: resolvedDateRange,
-			having,
-			qualify,
-			order,
-			limit,
-			dialect: connection.dialect,
-			tooltipFieldColumns: processedTooltip.columns
-		});
-	});
+	const keepStable = stableQueries<SQLQueryConfig>();
+	const queries = $derived(
+		keepStable(hasValidationErrors ? [] : treemapSql.queries(props, env, undefined))
+	);
+	const queryConfig = $derived(queries.find((q) => q.role === 'data')?.config);
 	const autoRefreshCtx = getAutoRefreshContext();
 	const query = new Query(
 		() => queryConfig,

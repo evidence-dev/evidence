@@ -37,6 +37,10 @@ function makeDimension(dialect: SqlDialect, conditionalColors: string) {
 	});
 }
 
+// columns = [dimension, conditional-colours helper] for a dimension with only conditional_colors.
+const dimensionOf = (model: DimensionModel) => model.columns[0];
+const conditionalColorsOf = (model: DimensionModel) => model.columns[1];
+
 const WAREHOUSES: WarehouseType[] = [
 	'snowflake',
 	'bigquery',
@@ -58,13 +62,13 @@ describe('dimension conditional colors', () => {
 	])('formats the Snowflake helper alias for %s', (conditionalColors, expectedExpression) => {
 		const model = makeDimension(new SnowflakeDialect(), conditionalColors);
 
-		expect(model.conditionalColorsMeasure).toMatchObject({
+		expect(conditionalColorsOf(model)).toMatchObject({
 			sqlWithAlias: `${expectedExpression} AS "__CC_PROJECT_STATUS"`,
 			alias: '__CC_PROJECT_STATUS',
 			columnIdForRendering: '__CC_PROJECT_STATUS',
 			hide: true
 		});
-		expect(model.dimension).toMatchObject({
+		expect(dimensionOf(model)).toMatchObject({
 			color_options: { conditional_colors: '__CC_PROJECT_STATUS' },
 			fragmentColumnAliases: ['__CC_PROJECT_STATUS']
 		});
@@ -74,7 +78,7 @@ describe('dimension conditional colors', () => {
 	// alias that is not already in the dialect's own casing resolves to a column the SELECT never made.
 	it.each(WAREHOUSES)('emits a helper alias that survives re-formatting on %s', (warehouse) => {
 		const dialect = dialectFor(warehouse);
-		const alias = makeDimension(dialect, "'#EEEDFE'").conditionalColorsMeasure?.alias;
+		const alias = conditionalColorsOf(makeDimension(dialect, "'#EEEDFE'"))?.alias;
 
 		expect(alias).toBeDefined();
 		expect(dialect.formatAlias(alias!)).toBe(alias);

@@ -6,8 +6,7 @@
 	import { getEchartsType } from '../../common/typeConversions';
 	import { schema } from './schema';
 	import { getDefaultConnection } from '../../../QueryService.context';
-	import { extractSQLProps, type SQLProps } from '../../common/sql-options';
-	import { processColumnExpression } from '../../common/sql-expression-utils';
+	import type { SQLProps, SQLQueryConfig } from '../../common/sql-options';
 	import { getDefaultFormatForDateGrain } from '../../common/date-options';
 	import { getQueryInfoContext } from '../../../query-info-context.svelte';
 	import { getRepeatContext } from '../repeat/repeat-context';
@@ -19,7 +18,8 @@
 	import { getProjectSettingsContext } from '../../../project-settings.context';
 	import { getAutoRefreshContext } from '../../../auto-refresh.context.svelte';
 	import { getMetricsCatalogContext } from '../../../metrics/metrics-catalog';
-	import { resolveMetric } from '../../../metrics/resolve-metric';
+	import { sparklineSql, resolveSparklineSqlInputs, type SparklineSqlProps } from './sql';
+	import { stableQueries, componentSqlEnv } from '../../component-sql';
 
 	const { getComponentId, setError, hasBlockingErrors } = getComponentWrapperContext();
 	const componentId = $derived(getComponentId());
@@ -32,9 +32,6 @@
 	const props: Props = $props();
 
 	const hasValidationErrors = $derived(hasBlockingErrors());
-
-	// Extract SQL props in a centralized way
-	const { where: rawWhere, having, limit, qualify } = $derived.by(() => extractSQLProps(props));
 
 	const connection = getDefaultConnection();
 	const repeatFilters = getRepeatContext()?.filters;
@@ -52,36 +49,23 @@
 		return new VariableProcessor(filterContexts, inlineQueries);
 	});
 
-	const { resolveText, resolveColumn, resolveSql } = $derived(createResolvers(variableProcessor));
-
-	// `metric="revenue"` supplies base + aggregate SQL + default x/grain from the
-	// view; explicit `data`/`x`/`y` win. Named dimension resolution for `x` is
-	// deferred here — sparkline is a scalar-with-time-series, so `x` almost always
-	// falls through to the view's time column.
 	const metricsCatalog = getMetricsCatalogContext();
-	const resolvedMetric = $derived(resolveText(props.metric));
-	const metricCompiled = $derived(
-		resolveMetric(metricsCatalog, resolvedMetric, connection.dialect)
+	const env = $derived(
+		componentSqlEnv({
+			variableProcessor: variableProcessor,
+			dialect: connection.dialect,
+			metricsCatalog,
+			projectSettings: getProjectSettings(),
+			filterContexts: [repeatFilters, pageFilters],
+			inlineQueries
+		})
 	);
-	// The metric attr is String | Array; sparkline is scalar so it uses the first
-	// entry (matching resolveMetric's normalization).
-	const firstMetricName = $derived(
-		Array.isArray(resolvedMetric)
-			? resolvedMetric.find((n): n is string => typeof n === 'string' && n.trim() !== '')?.trim()
-			: typeof resolvedMetric === 'string' && resolvedMetric.trim() !== ''
-				? resolvedMetric.trim()
-				: undefined
-	);
-	const catalogMetric = $derived(
-		firstMetricName ? metricsCatalog?.getMetric(firstMetricName) : undefined
-	);
-	// Metric- or view-level date column becomes the default x-axis when none set.
-	const metricXColumn = $derived(catalogMetric?.metric.date ?? catalogMetric?.view.date);
+	const { resolveText } = $derived(env.resolvers);
 
-	// Resolved props (explicit wins; else fall back to metric-derived defaults).
-	const tableName = $derived(resolveText(props.data) ?? metricCompiled?.base);
-	const x = $derived(resolveColumn(props.x) ?? metricXColumn);
-	const y = $derived(resolveColumn(props.y) ?? metricCompiled?.valueExpression);
+	const sqlInputs = $derived(resolveSparklineSqlInputs(props, env));
+	const metricCompiled = $derived(sqlInputs.metricCompiled);
+	const tableName = $derived(sqlInputs.tableName);
+	const x = $derived(sqlInputs.x);
 	const type = $derived(resolveText(props.type) ?? 'line');
 	const color = $derived(resolveText(props.color));
 	const y_fmt = $derived(
@@ -91,48 +75,13 @@
 	const x_fmt = $derived(resolveText(props.x_fmt));
 	const fit_to_data = $derived(props.fit_to_data ?? false);
 	const interactive = $derived(props.interactive ?? true);
-	const filterIds = $derived(props.filters);
-	const order = $derived(resolveSql(props.order) ?? props.order);
-
-	const where = $derived(resolveSql(props.where) ?? rawWhere);
-	// Metric view's default grain buckets the TIME axis only. If the author points
-	// x at a non-time column, defaulting the grain would date-truncate it and emit
-	// nonsense — so only inherit when x resolved to the metric's time column.
-	const date_grain = $derived(
-		resolveText(props.date_grain) ??
-			props.date_grain ??
-			(x !== undefined && x === metricXColumn ? catalogMetric?.view.defaultDateGrain : undefined)
-	);
+	const date_grain = $derived(sqlInputs.date_grain);
 	// Apply default format for date grains (like day of week, month of year, etc.)
 	const effectiveXFmt = $derived(x_fmt ?? getDefaultFormatForDateGrain(date_grain));
-	const resolvedDateRange = $derived(resolveText(props.date_range) ?? props.date_range);
-
-	// Process columns using the new system
-	const xProcessed = $derived.by(() => {
-		if (!x) return undefined;
-		return processColumnExpression(
-			{
-				value: x,
-				dateGrain: date_grain,
-				firstDayOfWeek: projectSettings.first_day_of_week
-			},
-			connection.dialect
-		);
-	});
-
-	const yProcessed = $derived.by(() => {
-		if (!y) return undefined;
-		return processColumnExpression(
-			{
-				value: y
-			},
-			connection.dialect
-		);
-	});
 
 	// Extract column aliases for use in chart rendering
-	const xColumn = $derived(xProcessed?.alias);
-	const yColumn = $derived(yProcessed?.alias);
+	const xColumn = $derived(sqlInputs.xProcessed?.alias);
+	const yColumn = $derived(sqlInputs.yProcessed?.alias);
 
 	const width = 50;
 	const height = 15;
@@ -158,24 +107,11 @@
 		y: string | number | Date | null;
 	};
 
-	const queryConfig = $derived.by(() => {
-		if (hasValidationErrors) return undefined;
-		// Metric mode fills these at runtime; raw mode requires them by validation.
-		// Guard so the derivation never passes undefined through to the query builder.
-		if (!tableName || !xProcessed || !yProcessed) return undefined;
-
-		return {
-			tableExpressionName: tableName,
-			columns: [xProcessed, yProcessed],
-			filterIds,
-			where,
-			date_range: resolvedDateRange,
-			having,
-			qualify,
-			order: order || xColumn,
-			limit
-		};
-	});
+	const keepStable = stableQueries<SQLQueryConfig>();
+	const queries = $derived(
+		keepStable(hasValidationErrors ? [] : sparklineSql.queries(props, env, undefined))
+	);
+	const queryConfig = $derived(queries.find((q) => q.role === 'data')?.config);
 	const autoRefreshCtx = getAutoRefreshContext();
 	const query = new Query<Row>(
 		() => queryConfig,

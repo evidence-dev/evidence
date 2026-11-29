@@ -24,17 +24,10 @@ import {
 import type { SQLQueryConfig } from '../../../../common/sql-options';
 import { VariableProcessor } from '../../../../../filter-variables/VariableProcessor';
 import { createResolvers, type Resolvers } from '../../../../common/use-variable-processing';
-import { buildChartSQLConfig } from '../../build-chart-sql';
-import {
-	resolveTooltipFields,
-	type ProcessedTooltipField,
-	type TooltipField
-} from '../../../../common/tooltip-fields';
-import {
-	resolveMetric,
-	applyMetricDimension,
-	type ResolvedMetric
-} from '../../../../../metrics/resolve-metric';
+import { type ProcessedTooltipField, type TooltipField } from '../../../../common/tooltip-fields';
+import { type ResolvedMetric } from '../../../../../metrics/resolve-metric';
+import { resolveSeriesSqlInputs } from '../sql';
+import { componentSqlEnv } from '../../../../component-sql';
 import type { MetricsCatalog } from '../../../../../metrics/metrics-catalog';
 import type { SqlDialect } from '../../../../../sql-dialect';
 import type { QueryDependencies } from '../../../../../Query.svelte';
@@ -107,7 +100,9 @@ export class SeriesModel {
 		metricsCatalog: MetricsCatalog | undefined,
 		dialect: SqlDialect,
 		filterContexts: QueryDependencies['filterContexts'],
-		inlineQueries: QueryDependencies['inlineQueries']
+		inlineQueries: QueryDependencies['inlineQueries'],
+		// This series' query, from the chart's comboChartSql.queries (see ComboChart).
+		queryConfigGetter: () => SQLQueryConfig | undefined
 	) {
 		this.props = $derived(this.propsGetter());
 
@@ -131,24 +126,23 @@ export class SeriesModel {
 		// Create resolvers (same API as Model classes)
 		this.#resolvers = $derived(createResolvers(this.#variableProcessor));
 
-		// Resolve props with variable support
-		this.resolvedY = $derived(this.#resolvers.resolveColumn(this.props.y));
-		this.resolvedMetric = $derived(this.#resolvers.resolveText(this.props.metric));
-
-		// When `metric="..."` is set, look it up in the catalog to get the metric's
-		// own base and aggregate SQL. Overrides `sharedContext`'s data and `y` for
-		// this series only, so metric-driven children can query their own base
-		// independently of the combo_chart's `data=`. Reads `metricsCatalog` and
-		// `dialect` from stable constructor refs — NOT via `sharedContext` — to
-		// avoid a reactive cycle with ComboChart's `inheritedX` (see constructor).
-		this.metricCompiled = $derived(resolveMetric(metricsCatalog, this.resolvedMetric, dialect));
-
-		// In metric mode, `series="product"` resolves against the metric view's
-		// named dimensions (`product: product_line`). Raw columns pass through.
-		this.resolvedSeries = $derived(
-			applyMetricDimension(this.metricCompiled, this.#resolvers.resolveColumn(this.props.series))
+		// Stable constructor refs, not `sharedContext`: avoids a cycle with ComboChart's `inheritedX`.
+		const env = $derived(
+			componentSqlEnv({
+				variableProcessor: this.#variableProcessor,
+				dialect,
+				metricsCatalog,
+				projectSettings: undefined,
+				filterContexts: filterContexts ?? [],
+				inlineQueries
+			})
 		);
-		this.resolvedSize = $derived(this.#resolvers.resolveColumn(this.props.size));
+		const inputs = $derived(resolveSeriesSqlInputs(this.props, env));
+		this.resolvedY = $derived(inputs.resolvedY);
+		this.resolvedMetric = $derived(inputs.resolvedMetric);
+		this.metricCompiled = $derived(inputs.metricCompiled);
+		this.resolvedSeries = $derived(inputs.resolvedSeries);
+		this.resolvedSize = $derived(inputs.resolvedSize);
 		// In metric mode, fall back to the metric's declared `format` so an axis /
 		// legend that inherits the series fmt still shows `usd` / `num0` etc.
 		// without the author having to repeat it on the series child.
@@ -160,21 +154,8 @@ export class SeriesModel {
 		);
 		// Resolve nested object - resolveText handles recursive string processing
 		this.resolvedDataLabels = $derived(this.#resolvers.resolveText(this.props.data_labels));
-		// Tooltip fields are arrays of objects: resolve each field's string sub-props
-		// (value/label/fmt) through the text resolver so filter variables work.
-		this.resolvedTooltipFields = $derived(
-			this.#resolvers.resolveText(this.props.tooltip_fields) as TooltipField[] | undefined
-		);
-
-		// Process tooltip field expressions once per prop change so both the
-		// query builder and the tooltip formatter share the same aliases.
-		const processedTooltipFields = $derived(
-			resolveTooltipFields(
-				this.resolvedTooltipFields,
-				this.sharedContext.queryDeps.connection.dialect
-			)
-		);
-		this.tooltipFields = $derived(processedTooltipFields.fields);
+		this.resolvedTooltipFields = $derived(inputs.resolvedTooltipFields);
+		this.tooltipFields = $derived(inputs.processedTooltipFields.fields);
 
 		// Alias the metric aggregate by its raw name (so `order=`/`x_sort=`/refs
 		// resolve); surface the humanized label via displayAlias, which the ECharts
@@ -210,90 +191,7 @@ export class SeriesModel {
 			);
 		});
 
-		// Keep this mapping in sync with ChartSQLAttrs — tests don't cover it.
-		this.queryConfig = $derived.by((): SQLQueryConfig | undefined => {
-			// Metric mode: the metric supplies `data` (its base) and `y` (its
-			// aggregate expression). Everything else — x, filters, date_range,
-			// where, order — flows through the same builder as the raw path so
-			// the metric composes with combo_chart's shared context identically.
-			const metric = this.metricCompiled;
-			if (metric?.valueExpression) {
-				const dialect = this.sharedContext.queryDeps.connection.dialect;
-				// Raw-name alias here too (see yProcessed) so `order=`/refs resolve.
-				// x resolution:
-				//  - If the AUTHOR set `x=` on combo_chart, use it (their override).
-				//  - Otherwise use THIS metric's own viewDate — NOT the parent's
-				//    `sharedContext.x`, which is inherited from child #1's viewDate.
-				//    Falling back to that inherited value would query child #1's
-				//    date column against THIS metric's base (a different table on
-				//    a cross-base combo), producing a warehouse "unknown column".
-				const x = this.sharedContext.explicitX ?? metric.viewDate;
-				// grain: use the parent's EFFECTIVE grain (`sharedContext.dateGrain`)
-				// which is either the author's explicit `date_grain=` or the coarsest
-				// grain across all metric children (see ComboChart's inheritedDateGrain).
-				// A shared grain means each child's SELECT buckets its own base at the
-				// same resolution, so rows line up on the parent's axis. Fall back to
-				// this metric's own view grain only when the parent has none (single-
-				// child metric combos where the coarsest === this child's).
-				const isTimeAxis = x !== undefined && x === metric.viewDate;
-				const dateGrain =
-					this.sharedContext.dateGrain ?? (isTimeAxis ? metric.viewGrain : undefined);
-				return buildChartSQLConfig({
-					data: metric.base,
-					x,
-					y: `${metric.valueExpression} AS ${dialect.quoteAlias(metric.name)}`,
-					series: this.resolvedSeries,
-					size: this.resolvedSize,
-					point_title: this.sharedContext.point_title,
-					date_grain: dateGrain,
-					date_range: this.sharedContext.dateRange,
-					where: this.sharedContext.where,
-					having: this.sharedContext.having,
-					qualify: this.sharedContext.qualify,
-					order: this.sharedContext.order,
-					x_sort: this.sharedContext.x_sort,
-					limit: this.sharedContext.limit,
-					filters: this.sharedContext.filters,
-					firstDayOfWeek: this.sharedContext.firstDayOfWeek,
-					dialect: this.sharedContext.queryDeps.connection.dialect,
-					tooltipFieldColumns: processedTooltipFields.columns
-				});
-			}
-			// `metric=` set but unresolved (bad reference) → no query. The
-			// `metricExists` validator surfaces this at edit time; guarding
-			// here just keeps a failing lookup from silently falling through
-			// to a broken raw-path query with an empty `y`.
-			if (this.resolvedMetric) return undefined;
-
-			// Raw path needs both a data source and a y expression. Data comes
-			// from the combo_chart parent — undefined only when the parent
-			// itself is in "all metric children" mode, which the cross-child
-			// validator flags at edit time. Belt-and-braces here so a caught
-			// validation error can't silently emit a broken query.
-			const data = this.sharedContext.tableExpressionName;
-			if (!data || !this.resolvedY) return undefined;
-
-			return buildChartSQLConfig({
-				data,
-				x: this.sharedContext.x,
-				y: this.resolvedY,
-				series: this.resolvedSeries,
-				size: this.resolvedSize,
-				point_title: this.sharedContext.point_title,
-				date_grain: this.sharedContext.dateGrain,
-				date_range: this.sharedContext.dateRange,
-				where: this.sharedContext.where,
-				having: this.sharedContext.having,
-				qualify: this.sharedContext.qualify,
-				order: this.sharedContext.order,
-				x_sort: this.sharedContext.x_sort,
-				limit: this.sharedContext.limit,
-				filters: this.sharedContext.filters,
-				firstDayOfWeek: this.sharedContext.firstDayOfWeek,
-				dialect: this.sharedContext.queryDeps.connection.dialect,
-				tooltipFieldColumns: processedTooltipFields.columns
-			});
-		});
+		this.queryConfig = $derived(queryConfigGetter());
 
 		// Create Query instance - owned by the model
 		// Note: queryDeps is captured once (stable for component lifetime)

@@ -12,8 +12,8 @@
 	import CustomLegend from '../echarts/CustomLegend.svelte';
 	import { cn } from '../../../shadcn/utils';
 	import { getDefaultConnection } from '../../../QueryService.context';
-	import { extractSQLProps, processFilterIds } from '../../common/sql-options';
-	import { buildHistogramSQL } from './build-histogram-sql';
+	import { histogramSql, resolveHistogramSqlInputs, type HistogramSqlProps } from './sql';
+	import { stableQueries, componentSqlEnv } from '../../component-sql';
 	import { getQueryInfoContext } from '../../../query-info-context.svelte';
 	import { getRepeatContext } from '../repeat/repeat-context';
 	import { getLocaleContext } from '../../../locale/locale.context.svelte';
@@ -29,7 +29,6 @@
 	import { getAutoRefreshContext } from '../../../auto-refresh.context.svelte';
 	import { mergeEchartsOptions } from '../../common/echarts-options-attributes';
 	import { getElevatedChartTooltipCss } from '../../common/chart-tooltip-elevation';
-	import { logger } from '../../../shims/logger';
 
 	const localeContext = getLocaleContext();
 	const { t } = localeContext;
@@ -50,16 +49,12 @@
 	const props: HistogramProps = $props();
 	const height = $derived(props.height);
 	const fmt = $derived(props.fmt);
-	const filterIds = $derived(props.filters);
 	const legend_location = $derived(props.legend_location ?? 'top');
 	const transformOptions = $derived(props.transformOptions);
 	const chart_options = $derived(props.chart_options);
 	const color_palette = $derived(chart_options?.color_palette);
 
 	const hasValidationErrors = $derived(hasBlockingErrors());
-
-	// Extract SQL props in a centralized way (limit doesn't support variables)
-	const { limit } = $derived.by(() => extractSQLProps(props));
 
 	const connection = getDefaultConnection();
 	const repeatFilters = getRepeatContext()?.filters;
@@ -77,56 +72,32 @@
 		return new VariableProcessor(filterContexts, inlineQueries);
 	});
 
-	// 2. Create resolvers (same API as Model classes)
-	const { resolveText, resolveColumn, resolveSql, resolveBoolean, resolveNumber } = $derived(
-		createResolvers(variableProcessor)
+	const getProjectSettings = getProjectSettingsContext();
+	const env = $derived(
+		componentSqlEnv({
+			variableProcessor: variableProcessor,
+			dialect: connection.dialect,
+			metricsCatalog: undefined,
+			projectSettings: getProjectSettings(),
+			filterContexts: [repeatFilters, pageFilters],
+			inlineQueries
+		})
 	);
+	const { resolveText, resolveBoolean } = $derived(env.resolvers);
 
-	// 3. Resolve props using appropriate resolver for each type
-	const tableName = $derived(resolveText(props.data));
-	const value = $derived(resolveColumn(props.value));
-	const series = $derived(resolveColumn(props.series));
+	const series = $derived(resolveHistogramSqlInputs(props, env).series);
 	const title = $derived(resolveText(props.title) || '');
 	const subtitle = $derived(resolveText(props.subtitle) || '');
 	const info = $derived(resolveText(props.info) || '');
 	const info_link = $derived(resolveText(props.info_link) || '');
 	const info_link_title = $derived(resolveText(props.info_link_title) || '');
-	const where = $derived(resolveSql(props.where));
-	const binCount = $derived(resolveNumber(props.bin_count));
-	const binWidth = $derived(resolveNumber(props.bin_width));
 	const legend = $derived(resolveBoolean(props.legend) ?? true);
 
-	// Resolve table name through inline queries if available.
-	// During editing, user may temporarily have invalid template syntax (e.g. unbalanced
-	// brackets) which causes getInterpolated to throw. Fall back to the raw table name
-	// to avoid crashing the page. Per COMPONENT_SYSTEM.md rule 4.
-	const resolvedTableName = $derived.by(() => {
-		if (!tableName) return tableName;
-		try {
-			return inlineQueries?.getInterpolated(tableName, connection.dialect) || tableName;
-		} catch (error) {
-			logger.warn(error, 'Failed to interpolate inline query, using raw table name');
-			return tableName;
-		}
-	});
-
-	const sql = $derived.by(() => {
-		if (hasValidationErrors) {
-			return;
-		}
-
-		return buildHistogramSQL({
-			data: resolvedTableName,
-			value,
-			series,
-			where,
-			filterSql: processFilterIds(filterIds, [repeatFilters, pageFilters], connection.dialect),
-			bin_count: binCount,
-			bin_width: binWidth,
-			limit,
-			dialect: connection.dialect
-		});
-	});
+	const keepStable = stableQueries<string>();
+	const queries = $derived(
+		keepStable(hasValidationErrors ? [] : histogramSql.queries(props, env, undefined))
+	);
+	const sql = $derived(queries.find((q) => q.role === 'data')?.config);
 	const autoRefreshCtx = getAutoRefreshContext();
 	const query = new Query(
 		() => sql,

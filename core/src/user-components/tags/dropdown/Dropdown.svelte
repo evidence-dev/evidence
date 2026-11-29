@@ -31,8 +31,10 @@
 	import { getComponentWrapperContext } from '../../common/component-wrapper-context';
 	import Info from '../info/Info.svelte';
 	import formatTitle from '../../formatTitle';
-	import { processColumnExpression } from '../../common/sql-expression-utils';
-	import { processFilterIds } from '../../common/sql-options';
+	import type { SQLQueryConfig } from '../../common/sql-options';
+	import { dropdownSql, type DropdownSqlState } from './sql';
+	import { stableQueries, componentSqlEnv } from '../../component-sql';
+	import { getMetricsCatalogContext } from '../../../metrics/metrics-catalog';
 	import { getPageFiltersContext } from '../../../page-filters-context';
 	import { getInlineQueriesContext } from '../../common/inline-queries';
 	import { setupRenderReadiness } from '../../../readiness.svelte';
@@ -40,7 +42,6 @@
 	import type { Component } from 'svelte';
 	import { browser } from '../../../shims/env';
 	import { getProjectSettingsContext } from '../../../project-settings.context';
-	import { escapeSqlValue } from '../../../sql-dialect';
 	import { VariableProcessor } from '../../../filter-variables/VariableProcessor';
 	import { createResolvers } from '../../common/use-variable-processing';
 	import { getLocaleContext } from '../../../locale/locale.context.svelte';
@@ -67,15 +68,25 @@
 		return new VariableProcessor(filterContexts, inlineQueries);
 	});
 
-	const { resolveText, resolveColumn, resolveSql } = $derived(createResolvers(variableProcessor));
+	const metricsCatalog = getMetricsCatalogContext();
+	const getProjectSettings = getProjectSettingsContext();
+	const env = $derived(
+		componentSqlEnv({
+			variableProcessor: variableProcessor,
+			dialect: connection.dialect,
+			metricsCatalog,
+			projectSettings: getProjectSettings(),
+			filterContexts: [repeatFilters, pageFilters],
+			inlineQueries
+		})
+	);
+	const { resolveText, resolveColumn } = $derived(env.resolvers);
 
 	// Resolved props
 	const id = $derived(props.id);
 	const table = $derived(resolveText(props.data));
 	const valueColumn = $derived(resolveColumn(props.value_column));
-	const labelColumn = $derived(resolveColumn(props.label_column));
 	const options = $derived(props.options);
-	const filterIds = $derived(props.filters);
 	const title = $derived(resolveText(props.title));
 	const info = $derived(resolveText(props.info));
 	const info_link = $derived(resolveText(props.info_link));
@@ -90,15 +101,6 @@
 	const enableSearch = $derived(props.search);
 	const multiple = $derived(props.multiple);
 	const enableClear = $derived(props.clear);
-	const order = $derived(resolveSql(props.order) ?? props.order);
-	const where = $derived(resolveSql(props.where) ?? props.where);
-	const resolvedDateRange = $derived.by(() => {
-		if (!props.date_range) return undefined;
-		return {
-			...props.date_range,
-			range: resolveText(props.date_range.range)
-		};
-	});
 	const children = $derived(props.children);
 	const selectFirst = $derived(props.select_first ?? false);
 	const defaultTopN = $derived(props.default_top_n);
@@ -140,112 +142,16 @@
 		return Array.isArray(filter.value) ? filter.value : [filter.value];
 	});
 
-	const baseQueryParts = $derived.by(() => {
-		if (hasValidationErrors) {
-			return;
-		}
-
-		if (!table || !valueColumn) {
-			return;
-		}
-
-		const valueProcessed = processColumnExpression(
-			{
-				value: `${valueColumn} as value`
-			},
-			connection.dialect
-		);
-
-		const columns = [valueProcessed];
-
-		if (labelColumn) {
-			const labelProcessed = processColumnExpression(
-				{
-					value: `${labelColumn} as label`
-				},
-				connection.dialect
-			);
-			columns.push(labelProcessed);
-		}
-
-		// Generate filter SQL from filterIds
-		const filterSql = processFilterIds(filterIds, [repeatFilters, pageFilters], connection.dialect);
-
-		// Build the WHERE clause
-		let whereClause = `${valueColumn} IS NOT NULL`;
-
-		// Add filter SQL if it exists
-		if (filterSql) {
-			whereClause += ` AND (${filterSql})`;
-		}
-
-		// Add custom where clause if it exists
-		if (where) {
-			whereClause += ` AND (${where})`;
-		}
-
-		return { columns, whereClause };
-	});
-
-	// Define the query config with processed columns
+	const sqlState: DropdownSqlState = $derived({ selected: selectedValues, search });
+	const keepStable = stableQueries<SQLQueryConfig>();
+	const queries = $derived(
+		keepStable(hasValidationErrors ? [] : dropdownSql.queries(props, env, sqlState))
+	);
 	// Search is done server-side for scalability
-	const queryConfig = $derived.by(() => {
-		if (!baseQueryParts || !valueColumn) {
-			return;
-		}
-
-		let whereClause = baseQueryParts.whereClause;
-
-		if (search !== '') {
-			const escapedSearch = escapeSqlValue(search, connection.dialect);
-			// Search both value and label columns if label_column is specified
-			let searchCondition: string;
-			if (labelColumn) {
-				searchCondition = `(${connection.dialect.caseInsensitiveLike(connection.dialect.castToString(valueColumn), `%${escapedSearch}%`)} OR ${connection.dialect.caseInsensitiveLike(connection.dialect.castToString(labelColumn), `%${escapedSearch}%`)})`;
-			} else {
-				searchCondition = connection.dialect.caseInsensitiveLike(
-					connection.dialect.castToString(valueColumn),
-					`%${escapedSearch}%`
-				);
-			}
-
-			whereClause += ` AND ${searchCondition}`;
-		}
-
-		// Dedup via GROUP BY: inline DISTINCT emits `GROUP BY DISTINCT` (Cube rejects it), and
-		// SELECT DISTINCT would broaden dedup whenever `order` references a column outside value/label.
-		return {
-			tableExpressionName: table ?? '',
-			columns: baseQueryParts.columns,
-			where: whereClause,
-			date_range: resolvedDateRange,
-			order: order ?? valueColumn,
-			limit: 10000
-		};
-	});
-
+	const queryConfig = $derived(queries.find((q) => q.role === 'options')?.config);
 	// Selected values can sit outside the main query's row limit (or the current
-	// search term), so they're fetched separately with the same filters. This keeps
-	// out-of-limit selections valid and displayable, while genuinely-stale values
-	// (e.g. removed by a cascading filter) still come back empty and get cleared.
-	const selectedOptionsQueryConfig = $derived.by(() => {
-		if (!baseQueryParts || !valueColumn || selectedValues.length === 0) {
-			return;
-		}
-
-		const escapedValues = selectedValues
-			.map((v) => `'${escapeSqlValue(String(v), connection.dialect)}'`)
-			.join(',');
-
-		return {
-			tableExpressionName: table ?? '',
-			columns: baseQueryParts.columns,
-			where: `${baseQueryParts.whereClause} AND ${valueColumn} IN (${escapedValues})`,
-			date_range: resolvedDateRange,
-			order: order ?? valueColumn,
-			limit: 10000
-		};
-	});
+	// search term), so they're fetched separately with the same filters.
+	const selectedOptionsQueryConfig = $derived(queries.find((q) => q.role === 'selected')?.config);
 
 	const projectSettings = getProjectSettingsContext();
 

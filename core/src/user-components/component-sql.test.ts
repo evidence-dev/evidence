@@ -15,49 +15,7 @@ const userComponents = import.meta.glob<UserComponent>('./tags/**/user-component
  * builds the SQL at runtime and sends it through `connection.query()`.
  */
 /** Tags still being moved onto the contract while the stack lands. Must stay empty. */
-const NOT_YET_MIGRATED = new Set<string>([
-	'delta',
-	'value',
-	'image',
-	'heat_grid',
-	'progress_bars',
-	'conditional/if',
-	'map/area_layer',
-	'map/heatmap_layer',
-	'map/point_layer',
-	'polar_chart',
-	'radar_chart',
-	'funnel_chart',
-	'treemap',
-	'sankey_chart',
-	'chord_chart',
-	'heatmap',
-	'calendar_heatmap',
-	'candlestick',
-	'waterfall_chart',
-	'series_charts/horizontal_bar_chart',
-	'histogram',
-	'dimension_grid',
-	'sparkline',
-	'custom_echart',
-	'repeat',
-	'table_filter',
-	'series_charts/combo_chart/references/reference_area',
-	'series_charts/combo_chart/references/reference_line',
-	'series_charts/combo_chart/references/reference_point',
-	'dropdown',
-	'button_group',
-	'input_tabs',
-	'slider',
-	'table',
-	'download',
-	'series_charts/combo_chart',
-	'series_charts/line_chart',
-	'series_charts/bar_chart',
-	'series_charts/area_chart',
-	'series_charts/scatter_chart',
-	'series_charts/bubble_chart'
-]);
+const NOT_YET_MIGRATED = new Set<string>([]);
 
 /** Tags that construct no Query themselves but render one that does, so they export its `sql`. */
 const RENDERS_A_QUERYING_TAG = new Set<string>([

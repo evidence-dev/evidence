@@ -7,15 +7,13 @@ import {
 	type UserComponentModelInit
 } from '../../UserComponentModel';
 import type { SQLQueryConfig } from '../../common/sql-options';
-import { extractSQLProps } from '../../common/sql-options';
 import {
 	processColumnExpression,
 	type ProcessedColumnExpression
 } from '../../common/sql-expression-utils';
 import { buildComparisonQueryConfig } from '../../common/build-comparisons';
-import { resolveComparisonFromSelector } from '../../common/parse-comparison-selector';
-import { buildValueSQLConfig } from './build-value-sql';
-import { resolveMetric } from '../../../metrics/resolve-metric';
+import { valueSql, resolveValueSqlInputs } from './sql';
+import { stableQueries } from '../../component-sql';
 
 type ValueAttributes = UserComponentProps<typeof schema>;
 
@@ -44,16 +42,12 @@ export class ValueModel extends UserComponentModel<ValueModelGenerics> {
 		);
 	}
 
-	// Resolve attributes with variable interpolation
-	readonly resolvedData = $derived(this.resolveText(this.attributes.data));
-	readonly resolvedValue = $derived(this.resolveColumn(this.attributes.value));
-	readonly resolvedMetric = $derived(this.resolveText(this.attributes.metric));
+	readonly sqlInputs = $derived(resolveValueSqlInputs(this.attributes, this.sqlEnv));
+	readonly resolvedData = $derived(this.sqlInputs.data);
+	readonly resolvedValue = $derived(this.sqlInputs.value);
+	readonly resolvedMetric = $derived(this.sqlInputs.metric);
 
-	// `metric="revenue"` supplies base + aggregate SQL + format; everything else
-	// (comparison/where/date_range/filters) flows through the same builder.
-	readonly metricCompiled = $derived(
-		resolveMetric(this.metricsCatalog, this.resolvedMetric, this.deps.connection.dialect)
-	);
+	readonly metricCompiled = $derived(this.sqlInputs.metricCompiled);
 
 	readonly resolvedFmt = $derived.by(() => {
 		const explicit = this.resolveText(this.attributes.fmt);
@@ -64,29 +58,9 @@ export class ValueModel extends UserComponentModel<ValueModelGenerics> {
 	readonly resolvedInfo = $derived(this.resolveText(this.attributes.info));
 	readonly resolvedInfo_link = $derived(this.resolveText(this.attributes.info_link));
 	readonly resolvedInfo_link_title = $derived(this.resolveText(this.attributes.info_link_title));
-	readonly resolvedWhere = $derived(this.resolveSql(this.attributes.where));
-
-	readonly resolvedDateRange = $derived.by(() => {
-		if (!this.attributes.date_range) return undefined;
-		// Process entire date_range object - recursively handles all string properties
-		return this.resolveText(this.attributes.date_range);
-	});
-
-	readonly resolvedComparison = $derived.by(() => {
-		if (!this.attributes.comparison) return undefined;
-
-		// Process variables in compare_vs (might be a selector reference like "{{comp}}")
-		const processedCompareVs = this.processVariables(this.attributes.comparison.compare_vs, 'text');
-
-		// Build comparison with resolved compare_vs, keeping original types
-		const processedComparison = {
-			...this.attributes.comparison,
-			compare_vs: processedCompareVs
-		};
-
-		// Then resolve selector config if compare_vs contains a JSON config
-		return resolveComparisonFromSelector(processedComparison);
-	});
+	readonly resolvedWhere = $derived(this.sqlInputs.where);
+	readonly resolvedDateRange = $derived(this.sqlInputs.dateRange);
+	readonly resolvedComparison = $derived(this.sqlInputs.comparison);
 
 	// Exposed for Value.svelte + Delta; buildValueSQLConfig recomputes internally.
 	readonly comparisonId: string | null = $derived.by(() => {
@@ -98,52 +72,15 @@ export class ValueModel extends UserComponentModel<ValueModelGenerics> {
 		return config?.id ?? null;
 	});
 
-	readonly queryConfig: SQLQueryConfig | undefined = $derived.by(() => {
-		if (this.hasBlockingError) return undefined;
-
-		const sqlProps = extractSQLProps(this.attributes);
-
-		// Metric path: metric supplies base + aggregate expression; everything else
-		// flows through the same builder as the raw path.
-		const metric = this.metricCompiled;
-		if (metric?.valueExpression) {
-			return buildValueSQLConfig({
-				data: metric.base,
-				value: metric.valueExpression,
-				where: this.resolvedWhere,
-				having: sqlProps.having,
-				qualify: sqlProps.qualify,
-				order: sqlProps.order,
-				date_range: this.resolvedDateRange,
-				comparison: this.resolvedComparison,
-				filters: this.attributes.filters,
-				limit: this.attributes.limit,
-				dialect: this.deps.connection.dialect
-			});
-		}
-		// `metric=` set but unresolved → no query (edit-time validation surfaces it).
-		if (this.resolvedMetric) return undefined;
-
-		// Raw path needs both a data source and a value expression; validation
-		// enforces this, but guard so the derivation never passes undefined through.
-		const data = this.resolvedData;
-		const value = this.resolvedValue;
-		if (!data || !value) return undefined;
-
-		return buildValueSQLConfig({
-			data,
-			value,
-			where: this.resolvedWhere,
-			having: sqlProps.having,
-			qualify: sqlProps.qualify,
-			order: sqlProps.order,
-			date_range: this.resolvedDateRange,
-			comparison: this.resolvedComparison,
-			filters: this.attributes.filters,
-			limit: this.attributes.limit,
-			dialect: this.deps.connection.dialect
-		});
-	});
+	#keepStable = stableQueries<SQLQueryConfig>();
+	readonly queries = $derived(
+		this.#keepStable(
+			this.hasBlockingError ? [] : valueSql.queries(this.attributes, this.sqlEnv, undefined)
+		)
+	);
+	readonly queryConfig: SQLQueryConfig | undefined = $derived(
+		this.queries.find((q) => q.role === 'data')?.config
+	);
 
 	async init(): Promise<void> {
 		await this.query.init();

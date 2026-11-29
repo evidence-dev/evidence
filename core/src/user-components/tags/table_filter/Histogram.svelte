@@ -10,6 +10,9 @@
 	import { logger } from '../../../shims/logger';
 	import { getLocaleContext } from '../../../locale/locale.context.svelte';
 	import { getShowErrorsContext } from '../../../show-errors.context';
+	import { tableFilterSql, type TableFilterSqlProps } from './sql';
+	import { componentSqlEnv, queryConfigForRole } from '../../component-sql';
+	import { createEmptyFilterState } from './types';
 	const { t } = getLocaleContext();
 	const showErrors = getShowErrorsContext();
 
@@ -39,52 +42,35 @@
 	}
 
 	// SQL query string - Use a flattened output format
-	const sqlQuery = $derived(`
--- make the display height at least 1 for anything that has a height >0
-WITH max_data AS (
-    SELECT max(${column}) AS max_val
-    FROM ${data}
-),
-
-buckets AS (
-    SELECT 
-        floor(${column} / (max_val / 21)) - 1 AS bucket,
-        floor(${column} / (max_val / 21)) * (max_val / 21) AS range_min,
-		(floor(${column} / (max_val / 21)) + 1) * (max_val / 21) AS range_max,
-        count(*) AS height
-    FROM 
-        ${data},
-        max_data
-    GROUP BY 
-        bucket, range_min, range_max
-),
-
-max_height AS (
-    SELECT max(height) AS max_height
-    FROM buckets
-)
-
-SELECT 
-    bucket,
-    range_min AS lower_bound,
-    range_max AS upper_bound,
-    height,
-    CASE 
-        WHEN height = 0 THEN 0
-        ELSE GREATEST(10, ROUND((height / max_height) * 100)) 
-    END AS display_height
-FROM 
-    buckets,
-    max_height
-ORDER BY 
-    bucket WITH FILL
-	`);
 
 	// Create a query instance
 	const connection = getDefaultConnection();
 	const repeatFilters = getRepeatContext()?.filters;
 	const pageFilters = getPageFiltersContext();
 	const inlineQueries = getInlineQueriesContext();
+
+	const sqlQuery = $derived(
+		queryConfigForRole(
+			tableFilterSql.queries(
+				{ data } as TableFilterSqlProps,
+				componentSqlEnv({
+					variableProcessor: null,
+					dialect: connection.dialect,
+					metricsCatalog: undefined,
+					projectSettings: undefined,
+					filterContexts: [],
+					inlineQueries: undefined
+				}),
+				{
+					column: { name: column, type: 'number' },
+					filterState: createEmptyFilterState(),
+					search: '',
+					matchAll: null
+				}
+			),
+			'histogram'
+		)
+	);
 	const query = new Query(() => sqlQuery, {
 		connection,
 		filterContexts: [repeatFilters, pageFilters],

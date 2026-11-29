@@ -2,7 +2,9 @@
 	import { getDefaultConnection } from '../../../../../../QueryService.context';
 	import { getRepeatContext } from '../../../../repeat/repeat-context';
 	import { Query } from '../../../../../../Query.svelte';
-	import { processColumnExpression } from '../../../../../common/sql-expression-utils';
+	import type { SQLQueryConfig } from '../../../../../common/sql-options';
+	import { stableQueries, componentSqlEnv } from '../../../../../component-sql';
+	import { referencePointSql } from './sql';
 	import { getRowValue } from '../getRowValue';
 	import ReferencePointStatic from './ReferencePointStatic.svelte';
 	import type { ReferencePointDynamicProps } from './types';
@@ -15,7 +17,6 @@
 	import { onMount } from 'svelte';
 
 	const props: ReferencePointDynamicProps = $props();
-	const data = $derived(props.data);
 	const label = $derived(props.label);
 	const x = $derived(props.x);
 	const y = $derived(props.y);
@@ -32,28 +33,21 @@
 		if (filterContexts.length === 0 || !inlineQueries) return null;
 		return new VariableProcessor(filterContexts, inlineQueries);
 	});
-	const { resolveSql } = $derived(createResolvers(variableProcessor));
-	const where = $derived(resolveSql(props.where) ?? props.where);
+	const getProjectSettings = getProjectSettingsContext();
+	const env = $derived(
+		componentSqlEnv({
+			variableProcessor: variableProcessor,
+			dialect: connection.dialect,
+			metricsCatalog: undefined,
+			projectSettings: getProjectSettings(),
+			filterContexts: [repeatFilters, pageFilters],
+			inlineQueries
+		})
+	);
 
-	// Convert columns to processed column expressions
-	const processedColumns = $derived.by(() => {
-		const columns = [];
-		if (x) columns.push(processColumnExpression({ value: x }, connection.dialect));
-		if (y) columns.push(processColumnExpression({ value: y }, connection.dialect));
-		if (label) columns.push(processColumnExpression({ value: label }, connection.dialect));
-		return columns;
-	});
-
-	const queryConfig = $derived.by(() => {
-		if (processedColumns.length === 0) return;
-
-		return {
-			tableExpressionName: data,
-			columns: processedColumns,
-			filterIds: props.filters,
-			where
-		};
-	});
+	const keepStable = stableQueries<SQLQueryConfig>();
+	const queries = $derived(keepStable(referencePointSql.queries(props, env, undefined)));
+	const queryConfig = $derived(queries.find((q) => q.role === 'reference')?.config);
 	const query = new Query(() => queryConfig, {
 		connection,
 		filterContexts: [repeatFilters, pageFilters],

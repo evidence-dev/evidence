@@ -10,10 +10,7 @@
 	import type { ECharts as EChartsInstance } from 'echarts';
 	import { cn } from '../../../shadcn/utils';
 	import { getDefaultConnection } from '../../../QueryService.context';
-	import type { SQLProps } from '../../common/sql-options';
-	import { extractSQLProps } from '../../common/sql-options';
 	import { processColumnExpression } from '../../common/sql-expression-utils';
-	import { buildSankeyChartSQLConfig } from './build-sankey-chart-sql';
 	import { getQueryInfoContext } from '../../../query-info-context.svelte';
 	import { getRepeatContext } from '../repeat/repeat-context';
 	import { Query } from '../../../Query.svelte';
@@ -23,18 +20,18 @@
 	import { getInlineQueriesContext } from '../../common/inline-queries';
 	import { VariableProcessor } from '../../../filter-variables/VariableProcessor';
 	import { createResolvers } from '../../common/use-variable-processing';
+	import { stableQueries, componentSqlEnv } from '../../component-sql';
+	import { sankeyChartSql, resolveSankeyChartSqlInputs } from './sql';
+	import type { SQLProps, SQLQueryConfig } from '../../common/sql-options';
 	import { getProjectSettingsContext } from '../../../project-settings.context';
 	import { getAutoRefreshContext } from '../../../auto-refresh.context.svelte';
 	import { mergeEchartsOptions } from '../../common/echarts-options-attributes';
 	import { getElevatedChartTooltipCss } from '../../common/chart-tooltip-elevation';
 	import {
-		resolveTooltipFields,
 		extractTooltipExtras,
 		escapeHtml,
-		renderTooltipExtras,
-		type TooltipField
+		renderTooltipExtras
 	} from '../../common/tooltip-fields';
-	import { resolveMetric, applyMetricDimension } from '../../../metrics/resolve-metric';
 	import { getMetricsCatalogContext } from '../../../metrics/metrics-catalog';
 
 	const localeContext = getLocaleContext();
@@ -49,7 +46,6 @@
 	const props: Props = $props();
 	const height = $derived(props.height);
 	const value_fmt = $derived(props.value_fmt);
-	const filterIds = $derived(props.filters);
 	const node_labels = $derived(props.node_labels);
 	const link_labels = $derived(props.link_labels);
 	const node_align = $derived(props.node_align);
@@ -64,15 +60,6 @@
 	const color_palette = $derived(chart_options?.color_palette);
 
 	const hasValidationErrors = $derived(hasBlockingErrors());
-
-	// Extract SQL props in a centralized way
-	const {
-		where: rawWhere,
-		having,
-		limit,
-		order,
-		qualify
-	} = $derived.by(() => extractSQLProps(props));
 
 	const connection = getDefaultConnection();
 	const repeatFilters = getRepeatContext()?.filters;
@@ -89,46 +76,39 @@
 		return new VariableProcessor(filterContexts, inlineQueries);
 	});
 
-	// 2. Create resolvers (same API as Model classes)
-	const { resolveText, resolveColumn, resolveSql } = $derived(createResolvers(variableProcessor));
-
-	// 3. Resolve props using appropriate resolver for each type
-	// `metric="revenue"` supplies base + aggregate SQL + format; the component
-	// keeps supplying source/target.
 	const metricsCatalog = getMetricsCatalogContext();
-	const resolvedMetric = $derived(resolveText(props.metric));
-	const metricCompiled = $derived(
-		resolveMetric(metricsCatalog, resolvedMetric, connection.dialect)
+	const getProjectSettings = getProjectSettingsContext();
+	const env = $derived(
+		componentSqlEnv({
+			variableProcessor: variableProcessor,
+			dialect: connection.dialect,
+			metricsCatalog,
+			projectSettings: getProjectSettings(),
+			filterContexts: [repeatFilters, pageFilters],
+			inlineQueries
+		})
 	);
-	const resolvedTableName = $derived(metricCompiled?.base ?? resolveText(props.data));
-	const resolvedSource = $derived(
-		applyMetricDimension(metricCompiled, resolveColumn(props.source))
-	);
-	const resolvedTarget = $derived(
-		applyMetricDimension(metricCompiled, resolveColumn(props.target))
-	);
-	const resolvedValue = $derived(metricCompiled?.valueExpression ?? resolveColumn(props.value));
-	const resolvedPercent = $derived(resolveColumn(props.percent));
+	const { resolveText } = $derived(env.resolvers);
+
+	const sqlInputs = $derived(resolveSankeyChartSqlInputs(props, env));
+
+	const metricCompiled = $derived(sqlInputs.metricCompiled);
+	const resolvedSource = $derived(sqlInputs.source);
+	const resolvedTarget = $derived(sqlInputs.target);
+	const resolvedValue = $derived(sqlInputs.value);
+	const resolvedPercent = $derived(sqlInputs.percent);
 	const title = $derived(resolveText(props.title) ?? '');
 	const subtitle = $derived(resolveText(props.subtitle) ?? '');
 	const info = $derived(resolveText(props.info) ?? '');
 	const info_link = $derived(resolveText(props.info_link) ?? '');
 	const info_link_title = $derived(resolveText(props.info_link_title) ?? '');
-	const where = $derived(resolveSql(props.where) ?? rawWhere);
 	const effectiveValueFmt = $derived(
 		resolveText(props.value_fmt) ??
 			value_fmt ??
 			(metricCompiled ? metricCompiled.columnFormats[metricCompiled.name] : undefined) ??
 			'num'
 	);
-	// Process entire date_range object - recursively handles date and range properties
-	const resolvedDateRange = $derived(resolveText(props.date_range) ?? props.date_range);
-	const resolvedTooltipFields = $derived(
-		resolveText(props.tooltip_fields) as TooltipField[] | undefined
-	);
-	const processedTooltip = $derived(
-		resolveTooltipFields(resolvedTooltipFields, connection.dialect)
-	);
+	const processedTooltip = $derived(sqlInputs.tooltip);
 
 	// Process columns (with resolved variable values)
 	const sourceProcessed = $derived.by(() => {
@@ -174,29 +154,11 @@
 	const valueColumn = $derived(valueProcessed.alias);
 	const percentColumn = $derived(percentProcessed?.alias ?? undefined);
 
-	const queryConfig = $derived.by(() => {
-		if (hasValidationErrors) {
-			return;
-		}
-		if (!resolvedTableName || !resolvedValue) return;
-
-		return buildSankeyChartSQLConfig({
-			data: resolvedTableName,
-			source: resolvedSource,
-			target: resolvedTarget,
-			value: resolvedValue,
-			percent: resolvedPercent,
-			filters: filterIds,
-			where,
-			date_range: resolvedDateRange,
-			having,
-			qualify,
-			order,
-			limit,
-			dialect: connection.dialect,
-			tooltipFieldColumns: processedTooltip.columns
-		});
-	});
+	const keepStable = stableQueries<SQLQueryConfig>();
+	const queries = $derived(
+		keepStable(hasValidationErrors ? [] : sankeyChartSql.queries(props, env, undefined))
+	);
+	const queryConfig = $derived(queries.find((q) => q.role === 'data')?.config);
 	const autoRefreshCtx = getAutoRefreshContext();
 	const query = new Query(
 		() => queryConfig,

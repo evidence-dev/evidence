@@ -5,7 +5,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import type { UserComponentProps } from '../../../types';
-	import isString from 'lodash/isString';
+	import { multiSeriesYs } from './multi-series';
 	import type { SeriesProps } from '../combo_chart/series/Series.svelte';
 	import { schema } from './schema';
 
@@ -16,10 +16,9 @@
 	};
 
 	const props: Props = $props();
-	const yArr: string[] = $derived(Array.isArray(props.y) ? props.y.filter(isString) : [props.y]);
-	const y2Arr: string[] = $derived(
-		Array.isArray(props.y2) ? props.y2.filter(isString) : props.y2 ? [props.y2] : []
-	);
+	const ys = $derived(multiSeriesYs(props));
+	const yArr: string[] = $derived(ys.y1);
+	const y2Arr: string[] = $derived(ys.y2);
 </script>
 
 {#each yArr as y, i (y)}

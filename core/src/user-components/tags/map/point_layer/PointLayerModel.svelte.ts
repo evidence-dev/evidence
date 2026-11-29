@@ -9,7 +9,10 @@ import {
 } from '../map-gl';
 import { Query } from '../../../../Query.svelte';
 import { processColumnExpression } from '../../../common/sql-expression-utils';
-import { extractSQLProps } from '../../../common/sql-options';
+import { componentSqlEnv, type ComponentSqlEnv } from '../../../component-sql';
+import { extract } from 'runed';
+import type { MetricsCatalog } from '../../../../metrics/metrics-catalog';
+import { pointLayerSql } from './sql';
 import { logger } from '../../../../shims/logger';
 import type { SqlDialect } from '../../../../sql-dialect';
 import {
@@ -70,6 +73,7 @@ export class PointLayerModel {
 	public definitionIndex: number;
 
 	private dialect: SqlDialect;
+	private metricsCatalog: MetricsCatalog | undefined;
 	private getLanguage: () => string | null;
 
 	constructor(
@@ -85,7 +89,9 @@ export class PointLayerModel {
 		this.clusterLayerId = `${this.layerId}-clusters`;
 		this.clusterCountLayerId = `${this.layerId}-cluster-count`;
 		this.definitionIndex = definitionIndex;
+		this.queryDeps = options;
 		this.dialect = options.connection.dialect;
+		this.metricsCatalog = options.metricsCatalog;
 		// Carve maps out of the default 10k limit: a WebGL point layer needs every
 		// row at once (no pagination), so honor explicit limits up to the map cap.
 		this.query = new Query(() => this.queryConfig, options, {
@@ -102,74 +108,22 @@ export class PointLayerModel {
 	}
 
 	private get queryConfig() {
-		const props = this.props;
-		const { where, having, limit, order, qualify } = extractSQLProps(props);
-		// Clustering needs a large sample to be meaningful, so default to the map
-		// cap when the author hasn't set an explicit limit.
-		const effectiveLimit = limit ?? (this.clusteringEnabled ? MAP_POINT_ROW_LIMIT : undefined);
+		return pointLayerSql.queries(this.props, this.sqlEnv, undefined).find((q) => q.role === 'data')
+			?.config;
+	}
 
-		const columns = [
-			processColumnExpression({ value: props.lat }, this.dialect),
-			processColumnExpression({ value: props.lng }, this.dialect)
-		];
+	/** point_layer resolves no variables (see pointLayerSql), so no processor. */
+	private readonly queryDeps: ConstructorParameters<typeof Query>[1];
 
-		if (props.color_value) {
-			const colorValueProcessed = processColumnExpression(
-				{ value: props.color_value },
-				this.dialect
-			);
-			columns.push(colorValueProcessed);
-		}
-
-		if (props.size_value) {
-			const sizeValueProcessed = processColumnExpression({ value: props.size_value }, this.dialect);
-			columns.push(sizeValueProcessed);
-		}
-
-		if (props.point_title) {
-			const pointTitleProcessed = processColumnExpression(
-				{ value: props.point_title },
-				this.dialect
-			);
-			columns.push(pointTitleProcessed);
-		}
-
-		if (props.point_subtitle) {
-			const pointSubtitleProcessed = processColumnExpression(
-				{ value: props.point_subtitle },
-				this.dialect
-			);
-			columns.push(pointSubtitleProcessed);
-		}
-
-		if (props.tooltip_fields) {
-			for (const field of props.tooltip_fields) {
-				const fieldProcessed = processColumnExpression({ value: field }, this.dialect);
-				columns.push(fieldProcessed);
-			}
-		}
-
-		return {
-			tableExpressionName: props.data,
-			columns,
-			filterIds: props.filters ?? [],
-			where,
-			having,
-			qualify,
-			order,
-			// Clamp to the map cap so an over-large limit is honored at the ceiling
-			// rather than tripping the engine's fallback to 2k sampling.
-			limit:
-				effectiveLimit !== undefined
-					? Math.min(effectiveLimit, MAP_POINT_ROW_LIMIT)
-					: effectiveLimit,
-			date_range: props.date_range,
-			fillProps: {
-				useFill: false,
-				series: '',
-				xColumn: ''
-			}
-		};
+	private get sqlEnv(): ComponentSqlEnv {
+		return componentSqlEnv({
+			variableProcessor: null,
+			dialect: this.dialect,
+			metricsCatalog: this.metricsCatalog,
+			projectSettings: extract(this.queryDeps.projectSettings),
+			filterContexts: this.queryDeps.filterContexts ?? [],
+			inlineQueries: this.queryDeps.inlineQueries
+		});
 	}
 
 	get data() {

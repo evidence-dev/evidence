@@ -7,13 +7,12 @@ import {
 	type UserComponentModelInit
 } from '../../UserComponentModel';
 import type { SQLQueryConfig } from '../../common/sql-options';
-import { extractSQLProps } from '../../common/sql-options';
 import {
 	processColumnExpression,
 	type ProcessedColumnExpression
 } from '../../common/sql-expression-utils';
-import { buildHeatGridSQLConfig } from './build-heat-grid-sql';
-import { resolveMetric } from '../../../metrics/resolve-metric';
+import { heatGridSql, resolveHeatGridSqlInputs } from './sql';
+import { stableQueries } from '../../component-sql';
 
 type HeatGridAttributes = UserComponentProps<typeof schema>;
 
@@ -37,19 +36,16 @@ export class HeatGridModel extends UserComponentModel<HeatGridModelGenerics> {
 		this.query = new Query(() => this.queryConfig, init.deps, {}, init.serialized?.query);
 	}
 
-	readonly resolvedData = $derived(this.resolveText(this.attributes.data));
-	readonly resolvedDimension = $derived(this.resolveColumn(this.attributes.dimension));
-	readonly resolvedValue = $derived(this.resolveColumn(this.attributes.value));
-	readonly resolvedMetric = $derived(this.resolveText(this.attributes.metric));
-	readonly resolvedWhere = $derived(this.resolveSql(this.attributes.where));
+	readonly sqlInputs = $derived(resolveHeatGridSqlInputs(this.attributes, this.sqlEnv));
+	readonly resolvedData = $derived(this.sqlInputs.data);
+	readonly resolvedDimension = $derived(this.sqlInputs.dimension);
+	readonly resolvedValue = $derived(this.sqlInputs.value);
+	readonly resolvedMetric = $derived(this.sqlInputs.metric);
+	readonly resolvedWhere = $derived(this.sqlInputs.where);
 	readonly resolvedTitle = $derived(this.resolveText(this.attributes.title));
 	readonly resolvedUnits = $derived(this.resolveText(this.attributes.units));
 
-	// `metric="revenue"` supplies base + aggregate SQL + format; dimension +
-	// thresholds stay on the component.
-	readonly metricCompiled = $derived(
-		resolveMetric(this.metricsCatalog, this.resolvedMetric, this.deps.connection.dialect)
-	);
+	readonly metricCompiled = $derived(this.sqlInputs.metricCompiled);
 
 	readonly resolvedFmt = $derived.by(() => {
 		const explicit = this.resolveText(this.attributes.fmt);
@@ -71,27 +67,15 @@ export class HeatGridModel extends UserComponentModel<HeatGridModelGenerics> {
 		)
 	);
 
-	readonly queryConfig: SQLQueryConfig | undefined = $derived.by(() => {
-		if (this.hasBlockingError) {
-			return undefined;
-		}
-
-		const sqlProps = extractSQLProps(this.attributes);
-		const metric = this.metricCompiled;
-		const data = metric?.base ?? this.resolvedData;
-		const value = metric?.valueExpression ?? this.resolvedValue;
-		if (!data || !value) return undefined;
-
-		return buildHeatGridSQLConfig({
-			data,
-			dimension: this.resolvedDimension,
-			value,
-			filters: this.attributes.filters || [],
-			...sqlProps,
-			where: this.resolvedWhere,
-			dialect: this.deps.connection.dialect
-		});
-	});
+	#keepStable = stableQueries<SQLQueryConfig>();
+	readonly queries = $derived(
+		this.#keepStable(
+			this.hasBlockingError ? [] : heatGridSql.queries(this.attributes, this.sqlEnv, undefined)
+		)
+	);
+	readonly queryConfig: SQLQueryConfig | undefined = $derived(
+		this.queries.find((q) => q.role === 'data')?.config
+	);
 
 	async init(): Promise<void> {
 		await this.query.init();

@@ -15,10 +15,7 @@
 	import type { ECharts as EChartsInstance } from 'echarts';
 	import { cn } from '../../../shadcn/utils';
 	import { getDefaultConnection } from '../../../QueryService.context';
-	import type { SQLProps } from '../../common/sql-options';
-	import { extractSQLProps } from '../../common/sql-options';
 	import { processColumnExpression } from '../../common/sql-expression-utils';
-	import { buildCandlestickSQLConfig } from './build-candlestick-sql';
 	import { getQueryInfoContext } from '../../../query-info-context.svelte';
 	import { getRepeatContext } from '../repeat/repeat-context';
 	import { Query } from '../../../Query.svelte';
@@ -28,6 +25,10 @@
 	import { getInlineQueriesContext } from '../../common/inline-queries';
 	import { VariableProcessor } from '../../../filter-variables/VariableProcessor';
 	import { createResolvers } from '../../common/use-variable-processing';
+	import { stableQueries, componentSqlEnv } from '../../component-sql';
+	import { candlestickSql, resolveCandlestickSqlInputs } from './sql';
+	import type { SQLProps, SQLQueryConfig } from '../../common/sql-options';
+	import { getMetricsCatalogContext } from '../../../metrics/metrics-catalog';
 	import { getProjectSettingsContext } from '../../../project-settings.context';
 	import { getAutoRefreshContext } from '../../../auto-refresh.context.svelte';
 	import { mergeEchartsOptions } from '../../common/echarts-options-attributes';
@@ -39,11 +40,9 @@
 	import { colorPalettes as defaultColorPalettes } from '../echarts/echarts-themes';
 	import { mode } from 'mode-watcher';
 	import {
-		resolveTooltipFields,
 		extractTooltipExtras,
 		escapeHtml,
-		renderTooltipExtras,
-		type TooltipField
+		renderTooltipExtras
 	} from '../../common/tooltip-fields';
 
 	const localeContext = getLocaleContext();
@@ -59,7 +58,6 @@
 
 	const props: Props = $props();
 	const height = $derived(props.height);
-	const filterIds = $derived(props.filters);
 	const chart_options = $derived(props.chart_options);
 	const upColor = $derived(
 		chart_options?.up_color ?? themeContext.activeTheme.positive ?? '#00da3c'
@@ -71,8 +69,6 @@
 	const ZOOM_CLICK_THRESHOLD_PX = 5;
 
 	const hasValidationErrors = $derived(hasBlockingErrors());
-
-	const { limit } = $derived.by(() => extractSQLProps(props));
 
 	const connection = getDefaultConnection();
 	const repeatFilters = getRepeatContext()?.filters;
@@ -89,32 +85,34 @@
 		return new VariableProcessor(filterContexts, inlineQueries);
 	});
 
-	const { resolveText, resolveColumn, resolveSql } = $derived(createResolvers(variableProcessor));
+	const metricsCatalog = getMetricsCatalogContext();
+	const env = $derived(
+		componentSqlEnv({
+			variableProcessor: variableProcessor,
+			dialect: connection.dialect,
+			metricsCatalog,
+			projectSettings: getProjectSettings(),
+			filterContexts: [repeatFilters, pageFilters],
+			inlineQueries
+		})
+	);
+	const { resolveText } = $derived(env.resolvers);
 
-	const tableName = $derived(resolveText(props.data));
-	const x = $derived(resolveColumn(props.x));
-	const openCol = $derived(resolveColumn(props.open));
-	const highCol = $derived(resolveColumn(props.high));
-	const lowCol = $derived(resolveColumn(props.low));
-	const closeCol = $derived(resolveColumn(props.close));
-	const volumeCol = $derived(resolveColumn(props.volume));
+	const sqlInputs = $derived(resolveCandlestickSqlInputs(props, env));
+
+	const x = $derived(sqlInputs.x);
+	const openCol = $derived(sqlInputs.open);
+	const highCol = $derived(sqlInputs.high);
+	const lowCol = $derived(sqlInputs.low);
+	const closeCol = $derived(sqlInputs.close);
+	const volumeCol = $derived(sqlInputs.volume);
 	const title = $derived(resolveText(props.title) || '');
 	const subtitle = $derived(resolveText(props.subtitle) || '');
 	const info = $derived(resolveText(props.info) || '');
 	const info_link = $derived(resolveText(props.info_link) || '');
 	const info_link_title = $derived(resolveText(props.info_link_title) || '');
-	const where = $derived(resolveSql(props.where));
-	const having = $derived(resolveSql(props.having));
-	const order = $derived(resolveSql(props.order));
-	const qualify = $derived(resolveSql(props.qualify));
-	const resolvedDateRange = $derived(resolveText(props.date_range));
-	const resolvedTooltipFields = $derived(
-		resolveText(props.tooltip_fields) as TooltipField[] | undefined
-	);
-	const processedTooltip = $derived(
-		resolveTooltipFields(resolvedTooltipFields, connection.dialect)
-	);
-	const date_grain = $derived(resolveText(props.date_grain));
+	const processedTooltip = $derived(sqlInputs.tooltip);
+	const date_grain = $derived(sqlInputs.date_grain);
 	const x_fmt = $derived(resolveText(props.x_fmt));
 	const y_fmt = $derived(resolveText(props.y_fmt));
 	const y2_fmt = $derived(resolveText(props.y2_fmt));
@@ -151,32 +149,11 @@
 
 	const hasVolume = $derived(Boolean(volumeCol && volumeColumn));
 
-	const queryConfig = $derived.by(() => {
-		if (hasValidationErrors || !tableName) {
-			return;
-		}
-
-		return buildCandlestickSQLConfig({
-			data: tableName,
-			x,
-			open: openCol,
-			high: highCol,
-			low: lowCol,
-			close: closeCol,
-			volume: volumeCol,
-			date_grain,
-			filters: filterIds,
-			where,
-			date_range: resolvedDateRange,
-			having,
-			qualify,
-			order,
-			limit,
-			firstDayOfWeek: projectSettings.first_day_of_week,
-			dialect: connection.dialect,
-			tooltipFieldColumns: processedTooltip.columns
-		});
-	});
+	const keepStable = stableQueries<SQLQueryConfig>();
+	const queries = $derived(
+		keepStable(hasValidationErrors ? [] : candlestickSql.queries(props, env, undefined))
+	);
+	const queryConfig = $derived(queries.find((q) => q.role === 'data')?.config);
 
 	const autoRefreshCtx = getAutoRefreshContext();
 	const query = new Query(
