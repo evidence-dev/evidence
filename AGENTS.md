@@ -2,12 +2,11 @@
 
 Evidence is an agent-ready tool for creating reports from your data — markdown with inline SQL, rendered as interactive reports.
 
-## This repo is a mirror
+## Contributing
 
-This is a read-only projection of a larger repo, kept in sync automatically.
-Open PRs as normal and changes will be upstreamed. See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
+Open issues and PRs as normal. See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
 
-Don't add or rename files at the repo root, as they will not be synced.
+Coordinate additions or renames at the repository root with a maintainer.
 
 ## Layout
 

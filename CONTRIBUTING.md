@@ -2,17 +2,11 @@
 
 Thanks for your interest in improving Evidence!
 
-## This repository is a mirror
+## How to contribute
 
-This repo is a read-only projection of a wider repo, and is kept in sync automatically. Issues and pull requests are welcome here, but changes are merged upstream in the internal repo. You can still make PRs here as normal.
+Open issues and pull requests in this repository. Include a description of the change and how you tested it. Maintainers will follow up with feedback or questions.
 
-## How pull requests work
-
-1. Open a PR. CI runs, and maintainers will review here.
-2. When it's ready, a maintainer will move the PR to the internal repo, where it goes through internal CI and lands on `main`.
-3. On merge the sync pushes your change back out to this repo, preserving your commit authorship.
-
-The original PR will be marked as closed rather than merged, as the merge happens in the internal repo.
+When a contribution is included, maintainers may close the PR with a link to the commit containing the change. Your authorship is preserved.
 
 ## Build from Source
 
