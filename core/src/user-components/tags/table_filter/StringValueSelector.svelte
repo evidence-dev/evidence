@@ -129,8 +129,10 @@
 	});
 
 	let columnValuesSql: SQLQueryConfig | undefined = $state();
+	let loadedSearch = $state<string | null>(null);
 
 	function loadColumnValues() {
+		loadedSearch = searchInput;
 		columnValuesSql = buildValuesQuery(searchInput);
 	}
 
@@ -212,16 +214,25 @@
 		return true;
 	}
 
+	const loadedRowCount = $derived(columnValuesQuery.result?.rows.length ?? 0);
+
+	// Without a search, the selection is an explicit list, so it needs every value loaded
 	const canSelectAll = $derived(
 		multiple &&
 			matchAllSearch === null &&
-			searchInput.trim() !== '' &&
 			!loading &&
-			(columnValuesQuery.result?.rows.length ?? 0) > 0
+			loadedSearch === searchInput &&
+			loadedRowCount > 0 &&
+			(searchInput.trim() !== '' || loadedRowCount < VALUES_LIMIT)
 	);
 
 	function selectAll() {
 		const term = searchInput.trim();
+		// `contains ''` would match everything, which is the same as no filter
+		if (term === '') {
+			selectedValues = Array.from(new Set([...selectedValues, ...loadedValues()]));
+			return;
+		}
 		// `contains` would also match values disabled by minimumRecords, or drop earlier picks
 		const keepsEarlierPicks = selectedValues.every((value) => matchesSearch(value, term));
 		if (minimumRecords === null && keepsEarlierPicks) {
