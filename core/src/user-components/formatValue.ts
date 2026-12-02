@@ -377,13 +377,14 @@ function getAutoFormat(baseFormat: string, range?: Range): string {
 
 		// Determine units for numeric formats
 		if (baseFormat !== 'pct') {
-			if (max >= 1_000_000_000_000) {
+			// Promote before rounding reaches 1,000: k uses no decimals, M/B use one.
+			if (max >= 999_950_000_000) {
 				unit = 't';
 				decimals = '1';
-			} else if (max >= 1_000_000_000) {
+			} else if (max >= 999_950_000) {
 				unit = 'b';
 				decimals = '1';
-			} else if (max >= 1_000_000) {
+			} else if (max >= 999_500) {
 				unit = 'm';
 				decimals = '1';
 			} else if (max >= 4_000) {

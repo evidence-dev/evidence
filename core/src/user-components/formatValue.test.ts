@@ -633,6 +633,53 @@ describe('formatValue', () => {
 	});
 
 	describe('auto-scaling formats', () => {
+		it.each([
+			[999_499, 'num', '999k'],
+			[999_500, 'num', '1.0M'],
+			[999_800, 'num', '1.0M'],
+			[999_700, 'usd', '$1.0M'],
+			[999_949_999, 'num', '999.9M'],
+			[999_950_000, 'num', '1.0B'],
+			[999_960_000, 'num', '1.0B'],
+			[999_949_999_999, 'num', '999.9B'],
+			[999_950_000_000, 'num', '1.0T']
+		])('rounds %s with %s without overflowing the unit', (value, fmt, expected) => {
+			expect(formatValue(value, fmt, '', { min: 0, max: value })).toBe(expected);
+			expect(formatValue(-value, fmt, '', { min: -value, max: -value })).toBe(`-${expected}`);
+			expect(formatValue(value, fmt)).toBe(expected);
+			expect(formatValue(-value, fmt)).toBe(`-${expected}`);
+		});
+
+		it('keeps a shared unit based on the range rather than each value', () => {
+			const range = { min: 100_000, max: 999_800 };
+			expect(formatValue(100_000, 'num', '', range)).toBe('0.1M');
+			expect(formatValue(500_000, 'num', '', range)).toBe('0.5M');
+			expect(formatValue(999_800, 'num', '', range)).toBe('1.0M');
+		});
+
+		it('preserves explicit formats even when their units overflow', () => {
+			expect(formatValue(999_800, 'num0k')).toBe('1,000k');
+			expect(formatValue(999_700, 'usd0k')).toBe('$1,000k');
+			expect(formatValue(999_960_000, 'num1m')).toBe('1,000.0M');
+			expect(formatValue(999_800, '#,##0')).toBe('999,800');
+		});
+
+		it('preserves percentages, small values, and the thousands cutoff', () => {
+			expect(formatValue(0.01234, 'pct')).toBe('1.23%');
+			expect(formatValue(0.9998, 'pct')).toBe('100.0%');
+			expect(formatValue(999_800, 'pct')).toBe('99,980,000%');
+			expect(formatValue(3.14, 'num')).toBe('3.14');
+			expect(formatValue(42.5, 'num')).toBe('42.5');
+			expect(formatValue(3_999, 'num')).toBe('3,999');
+			expect(formatValue(4_000, 'num')).toBe('4k');
+		});
+
+		it('keeps zero unscaled even when the range promotes', () => {
+			const range = { min: 0, max: 999_800 };
+			expect(formatValue(0, 'num', '', range)).toBe('0');
+			expect(formatValue('0', 'usd', '', range)).toBe('$0');
+		});
+
 		it('should auto-scale num based on range', () => {
 			expect(formatValue(1500000, 'num', '', { min: 0, max: 2000000 })).toContain('M');
 		});

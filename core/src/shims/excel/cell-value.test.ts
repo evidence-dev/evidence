@@ -21,6 +21,18 @@ describe('excelNumberFormat', () => {
 		expect(excelNumberFormat('usd1m', 0)).toBe('$#,##0');
 	});
 
+	it.each([
+		[999_499, 'num', '#,##0,"k"', '999k'],
+		[999_500, 'num', '#,##0.0,,"M"', '1.0M'],
+		[999_700, 'usd', '$#,##0.0,,"M"', '$1.0M'],
+		[999_950_000, 'num', '#,##0.0,,,"B"', '1.0B'],
+		[999_950_000_000, 'num', '#,##0.0,,,,"T"', '1.0T']
+	])('promotes the Excel format for %s with %s like the report', (value, fmt, numFmt, text) => {
+		const range = { min: 0, max: value };
+		expect(excelNumberFormat(fmt, value, range)).toBe(numFmt);
+		expect(toExcelCell(value, { fmt, range })).toMatchObject({ value, numFmt, text });
+	});
+
 	it('turns single quotes in custom formats into Excel double quotes', () => {
 		expect(excelNumberFormat("0.0' pts'", 1)).toBe('0.0" pts"');
 	});
