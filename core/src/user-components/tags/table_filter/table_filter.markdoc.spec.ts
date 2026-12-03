@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { process } from '../../Renderer/MarkdocProcessor/process-markdoc';
+import { Filters } from '../../../Filters.svelte';
+import { parse, process } from '../../Renderer/MarkdocProcessor/process-markdoc';
 import { schema } from './schema';
 import { generateConditionSQL, generateFilterSQL, constrainFilters } from './filterUtils.svelte';
 import type { ColumnFilter, FilterCondition, FilterState } from './types';
@@ -449,6 +450,42 @@ describe('table filter initial values', () => {
 });
 
 describe('table filter summary', () => {
+	it('renders translated labels and selections when the report language changes', () => {
+		let language = 'en';
+		const filters = new Filters({
+			url: undefined,
+			updateUrl: undefined,
+			projectSettings: undefined,
+			dialect: undefined,
+			language: () => language
+		});
+		const page =
+			'{% table_filter id="f" data="demo.orders" columns=["org","member"] labels=["{{ $translations.filter.organization }}","{{ $translations.filter.member }}"] /%}';
+		const context = { filters, metadata: undefined, trees: undefined, inlineQueries: undefined };
+		parse(
+			page,
+			context,
+			{},
+			{ filter: { organization: 'Organization name', member: 'Is a member' } }
+		);
+		const filter = filters.get('f')!;
+		filter.value = {
+			active: true,
+			conjunction: 'AND',
+			filters: [
+				{ columnId: 'org', conditions: [{ type: 'string', operator: 'in', value: ['A', 'B'] }] },
+				{ columnId: 'member', conditions: [{ type: 'boolean', operator: 'is', value: true }] }
+			]
+		};
+		expect(filter.templateValues.summary).toBe(
+			'Organization name is A or B and Is a member is Yes'
+		);
+		language = 'fr';
+		parse(page, context, {}, { filter: { organization: 'Organisation', member: 'Est un membre' } });
+		expect(filter.templateValues.summary).toBe('Organisation est A ou B et Est un membre est Oui');
+		expect(filter.templateValues.literal).toBe('A, B, true');
+	});
+
 	it('describes active conditions and preserves grouping when switching conjunctions', () => {
 		const filter = new TableFilterFilter(
 			{
@@ -503,13 +540,15 @@ describe('table filter summary', () => {
 			]
 		};
 		expect(filter.templateValues.summary).toBe(
-			'(Region is not one of West and East and Region starts with S) or Paid is false'
+			'(Region is not one of West and East and Region starts with S) or Paid is No'
 		);
 
 		filter.value = {
 			active: true,
 			conjunction: 'AND',
-			filters: [{ columnId: 'category', conditions: [{ type: 'string', operator: 'in', value: [''] }] }]
+			filters: [
+				{ columnId: 'category', conditions: [{ type: 'string', operator: 'in', value: [''] }] }
+			]
 		};
 		expect(filter.templateValues.literal).toBe('“”');
 	});

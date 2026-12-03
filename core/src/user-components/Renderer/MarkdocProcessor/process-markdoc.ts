@@ -447,7 +447,7 @@ export function parse(
 			ast,
 			validationContext.filters,
 			config.partials ?? {},
-			undefined,
+			config.variables,
 			{
 				useRelativeResolution: validationContext.useRelativeResolution,
 				basePath: validationContext.basePath

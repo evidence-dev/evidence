@@ -540,6 +540,15 @@ function addOrUpdateFilters(
 				};
 			}
 
+			if (node.tag === 'table_filter' && Array.isArray(resolvedAttributes.labels)) {
+				resolvedAttributes = {
+					...resolvedAttributes,
+					labels: resolvedAttributes.labels.map((label: unknown) =>
+						typeof label === 'string' ? interpolateFrontmatterVariables(label, variables) : label
+					)
+				};
+			}
+
 			if (filter) {
 				const shouldApplyInitialValue =
 					filter.value === undefined &&

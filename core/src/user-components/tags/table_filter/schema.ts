@@ -142,7 +142,7 @@ Showing orders for {{categories.literal | all categories}}.`
 		{
 			name: 'summary',
 			description:
-				'Describes active filters as an English clause for use after “where”. Uses column labels, operators, and the filter’s AND or OR conjunction. Returns an empty string when no filters are active.',
+				'Describes active filters in the page language using the displayed column labels, operators, and boolean values. Joins conditions with the filter’s AND or OR conjunction. Returns an empty string when no filters are active.',
 			noSelectionValue: "''",
 			singleValue: 'Region is West or East and Order Total is between 100 and 500',
 			example: `{% table_filter id="orders" data="demo.daily_orders" /%}

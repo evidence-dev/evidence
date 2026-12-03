@@ -1,6 +1,9 @@
 import { Filter, type FilterDeps, type FilterInit } from '../../../Filter.svelte';
 import type { SqlDialect } from '../../../sql-dialect';
 import { format as formatDate } from 'date-fns';
+import { getLabelLocale } from '../../../locale/label-locale';
+import { resolveLanguage, SUPPORTED_LANGUAGES } from '../../../locale/registry';
+import type { TranslationKey } from '../../../locale/messages';
 import formatTitle from '../../formatTitle';
 import type { UserComponentProps } from '../../types';
 import { generateFilterSQL } from './filterUtils.svelte';
@@ -26,7 +29,9 @@ function getInitialFilterState(
 		const values =
 			typeof value === 'string'
 				? [value]
-				: Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === 'string')
+				: Array.isArray(value) &&
+					  value.length > 0 &&
+					  value.every((item) => typeof item === 'string')
 					? value
 					: undefined;
 		if (!values) continue;
@@ -155,7 +160,7 @@ export function deserializeFilterState(raw: string): FilterState | undefined {
 
 function formatConditionValue(condition: FilterCondition): string {
 	const format = (value: string | number | boolean | Date) =>
-		value instanceof Date ? formatDate(value, 'yyyy-MM-dd') : summaryValue(value);
+		value instanceof Date ? formatDate(value, 'yyyy-MM-dd') : value === '' ? '“”' : String(value);
 
 	if (Array.isArray(condition.value)) return condition.value.map(format).join(', ');
 	if (
@@ -167,61 +172,81 @@ function formatConditionValue(condition: FilterCondition): string {
 	return format(condition.value);
 }
 
-const andList = new Intl.ListFormat('en', { type: 'conjunction' });
-const orList = new Intl.ListFormat('en', { type: 'disjunction' });
-const summaryDate = new Intl.DateTimeFormat('en-US', { dateStyle: 'long' });
-
 const summaryOperators = {
-	is: 'is',
-	is_not: 'is not',
-	in: 'is',
-	not_in: 'is not',
-	contains: 'contains',
-	not_contains: 'does not contain',
-	starts_with: 'starts with',
-	not_starts_with: 'does not start with',
-	ends_with: 'ends with',
-	not_ends_with: 'does not end with',
-	equals: 'is',
-	not_equals: 'is not',
-	greater_than: 'is greater than',
-	less_than: 'is less than',
-	between: 'is between',
-	not_between: 'is not between',
-	before: 'is before',
-	after: 'is after'
-} satisfies Record<FilterCondition['operator'], string>;
+	is: 'filter.op.is',
+	is_not: 'filter.op.is_not',
+	in: 'filter.op.is',
+	not_in: 'filter.op.is_not',
+	contains: 'filter.op.contains',
+	not_contains: 'filter.op.not_contains',
+	starts_with: 'filter.op.starts_with',
+	not_starts_with: 'filter.op.not_starts_with',
+	ends_with: 'filter.op.ends_with',
+	not_ends_with: 'filter.op.not_ends_with',
+	equals: 'filter.op.is',
+	not_equals: 'filter.op.is_not',
+	greater_than: 'filter.summary.greater_than',
+	less_than: 'filter.summary.less_than',
+	between: 'filter.op.between',
+	not_between: 'filter.op.not_between',
+	before: 'filter.summary.before',
+	after: 'filter.summary.after'
+} satisfies Record<FilterCondition['operator'], TranslationKey>;
 
-function summaryValue(value: string | number | boolean | Date): string {
-	if (value instanceof Date) return summaryDate.format(value);
-	return value === '' ? '“”' : String(value);
-}
+const summaryFormats = Object.fromEntries(
+	SUPPORTED_LANGUAGES.map(
+		(locale) =>
+			[
+				locale,
+				{
+					andList: new Intl.ListFormat(locale, { type: 'conjunction' }),
+					orList: new Intl.ListFormat(locale, { type: 'disjunction' }),
+					summaryDate: new Intl.DateTimeFormat(locale, { dateStyle: 'long' })
+				}
+			] as const
+	)
+);
 
-function summarizeCondition(label: string, condition: FilterCondition): string {
-	const { operator, value } = condition;
-	if (Array.isArray(value)) {
-		if (!value.length) return '';
-		if (operator === 'not_in' && value.length > 1) {
-			return `${label} is not one of ${andList.format(value.map(summaryValue))}`;
-		}
-		return `${label} ${summaryOperators[operator]} ${orList.format(value.map(summaryValue))}`;
+function summarizeFilter(
+	state: FilterState,
+	attributes: Omit<TableFilterAttributes, 'id'>,
+	language: string | null | undefined
+): string {
+	const locale = resolveLanguage(language);
+	const { t } = getLabelLocale(locale);
+	const { andList, orList, summaryDate } = summaryFormats[locale];
+
+	function summaryValue(value: string | number | boolean | Date): string {
+		if (value instanceof Date) return summaryDate.format(value);
+		if (typeof value === 'boolean') return t(value ? 'common.yes' : 'common.no');
+		return value === '' ? '“”' : String(value);
 	}
-	if (operator === 'between' || operator === 'not_between') {
-		if (condition.maxValue === undefined) {
-			return `${label} ${operator === 'between' ? 'is' : 'is not'} ${summaryValue(value)}`;
-		}
-		return `${label} ${summaryOperators[operator]} ${summaryValue(value)} and ${summaryValue(condition.maxValue)}`;
-	}
-	return `${label} ${summaryOperators[operator]} ${summaryValue(value)}`;
-}
 
-function summarizeFilter(state: FilterState, attributes: Omit<TableFilterAttributes, 'id'>): string {
+	function summarizeCondition(label: string, condition: FilterCondition): string {
+		const { operator, value } = condition;
+		if (Array.isArray(value)) {
+			if (!value.length) return '';
+			if (operator === 'not_in' && value.length > 1) {
+				return `${label} ${t('filter.summary.not_one_of')} ${andList.format(value.map(summaryValue))}`;
+			}
+			return `${label} ${t(summaryOperators[operator])} ${orList.format(value.map(summaryValue))}`;
+		}
+		if (operator === 'between' || operator === 'not_between') {
+			if (condition.maxValue === undefined) {
+				return `${label} ${t(operator === 'between' ? 'filter.op.is' : 'filter.op.is_not')} ${summaryValue(value)}`;
+			}
+			return `${label} ${t(summaryOperators[operator])} ${t('filter.range_and', { min: summaryValue(value), max: summaryValue(condition.maxValue) })}`;
+		}
+		return `${label} ${t(summaryOperators[operator])} ${summaryValue(value)}`;
+	}
+
 	const groups = state.filters.map(({ columnId, conditions }) => {
 		const index = attributes.columns?.findIndex(
 			(column) => typeof column === 'string' && column.toLowerCase() === columnId.toLowerCase()
 		);
 		const customLabel = index != null ? attributes.labels?.[index] : undefined;
-		const label = typeof customLabel === 'string' && customLabel ? customLabel : formatTitle(columnId);
+		const label =
+			typeof customLabel === 'string' && customLabel ? customLabel : formatTitle(columnId);
 		const clauses = conditions
 			.map((condition) => summarizeCondition(label, condition))
 			.filter(Boolean);
@@ -247,7 +272,7 @@ export class TableFilterFilter extends Filter<FilterState> {
 		const state = this.value;
 		return {
 			filter: (state && generateFilterSQL(state, this.dialect)) || 'true',
-			summary: state?.active ? summarizeFilter(state, this.attributes) : '',
+			summary: state?.active ? summarizeFilter(state, this.attributes, this.language) : '',
 			literal: state?.active
 				? state.filters
 						.flatMap(({ conditions }) => conditions.map(formatConditionValue))
