@@ -54,6 +54,8 @@
 	import { mergeSeriesData, type SeriesDataInput } from './merge-series-data';
 	import { applyLineMarkerVisibility } from './series/seriesConfig';
 	import { getThemeContext } from '../../../../theme/theme.context.svelte';
+	import { getThemeToken } from '../../../../theme/get-theme-token';
+	import { getCardContext } from '../../../common/card-context.svelte';
 	import { colorPalettes as defaultColorPalettes } from '../../echarts/echarts-themes';
 	import { mode } from 'mode-watcher';
 	import { escapeHtml, renderTooltipExtras } from '../../../common/tooltip-fields';
@@ -206,6 +208,11 @@
 	const projectSettings = $derived(getProjectSettings());
 	const localeContext = getLocaleContext();
 	const themeContext = getThemeContext();
+	const cardContext = getCardContext();
+	// Same background ECharts.svelte paints; the stack total's halo uses it.
+	const chartBackground = $derived(
+		getThemeToken(themeContext.activeTheme, 'background', Boolean(cardContext?.insideCard))
+	);
 
 	// Effective color palette: use custom if provided, otherwise theme default, with fallback to built-in palettes
 	// This is used for gradient fills and other features that need to know the actual colors
@@ -725,6 +732,7 @@
 					data: [...xs.values()].map((x) => [x, 0]),
 					orientation: 'vertical',
 					segmentLabelSize: coerceNumber(model.resolvedDataLabels.size),
+					haloColor: chartBackground,
 					formatTotal: ({ value }) => {
 						const x = Array.isArray(value) ? value[0] : undefined;
 						return format(sumVisibleMembers(members, String(x), hiddenLegendNames));

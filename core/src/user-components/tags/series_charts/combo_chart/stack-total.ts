@@ -21,6 +21,8 @@ const LABEL_DISTANCE_PX = 6;
 /** Totals render this much larger than the segment labels. */
 const LABEL_SIZE_BUMP_PX = 2;
 const DEFAULT_SEGMENT_LABEL_SIZE_PX = 11;
+/** Matches the halo on axis titles (echarts-themes.ts). */
+const HALO_WIDTH_PX = 3;
 
 /** True for the helper series that carries a stack total (legend and tooltip skip it). */
 export function isStackTotalSeries(series: unknown): boolean {
@@ -73,12 +75,16 @@ export function sumVisibleMembers(
  * The zero-height bar series that carries one stack's total label. `data`
  * must line up with the stack's own data (same x values or same category
  * order); `formatTotal` returns the label text for one data point.
+ * `haloColor` is the chart background: the total gets an outline in it (as
+ * legacy Evidence did), so gridlines, lines and bar edges under the text are
+ * cut away instead of running through it.
  */
 export function createStackTotalSeries(options: {
 	stack: string;
 	data: BarSeriesOption['data'];
 	orientation: 'vertical' | 'horizontal';
 	segmentLabelSize?: number;
+	haloColor: string;
 	formatTotal: (params: { value?: unknown; dataIndex: number }) => string;
 }): BarSeriesOption {
 	const id = `${STACK_TOTAL_SERIES_ID_PREFIX}${options.stack}`;
@@ -100,6 +106,8 @@ export function createStackTotalSeries(options: {
 			distance: LABEL_DISTANCE_PX,
 			fontSize: (options.segmentLabelSize ?? DEFAULT_SEGMENT_LABEL_SIZE_PX) + LABEL_SIZE_BUMP_PX,
 			fontWeight: 800,
+			textBorderColor: options.haloColor,
+			textBorderWidth: HALO_WIDTH_PX,
 			// ECharts' callback params are a wide union; we only read value + dataIndex.
 			formatter: (params) => options.formatTotal(params)
 		},

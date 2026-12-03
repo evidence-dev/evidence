@@ -50,6 +50,7 @@ describe('createStackTotalSeries', () => {
 		],
 		orientation: 'horizontal',
 		segmentLabelSize: 12,
+		haloColor: '#09090b',
 		formatTotal: ({ dataIndex }) => `total ${dataIndex}`
 	});
 
@@ -63,6 +64,10 @@ describe('createStackTotalSeries', () => {
 	it('labels past the end of the bar, larger than the segment labels', () => {
 		expect(series.label?.position).toBe('right');
 		expect(series.label?.fontSize).toBe(14);
+	});
+
+	it('outlines the total in the chart background so gridlines do not cross it', () => {
+		expect(series.label?.textBorderColor).toBe('#09090b');
 	});
 });
 

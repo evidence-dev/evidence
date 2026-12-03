@@ -53,6 +53,8 @@
 	import { createChildErrorRegistry } from '../child-error-registry.svelte';
 	import { coerceNumber } from '../../../common/process-variables';
 	import { getThemeContext } from '../../../../theme/theme.context.svelte';
+	import { getThemeToken } from '../../../../theme/get-theme-token';
+	import { getCardContext } from '../../../common/card-context.svelte';
 	import {
 		extractTooltipExtras,
 		escapeHtml,
@@ -139,6 +141,11 @@
 	// auto-rotation), so the theme's vertical `[r, r, 0, 0]` would round the top
 	// edge here. Horizontal bars grow rightward, so round the right corners instead.
 	const themeContext = getThemeContext();
+	const cardContext = getCardContext();
+	// Same background ECharts.svelte paints; the stack total's halo uses it.
+	const chartBackground = $derived(
+		getThemeToken(themeContext.activeTheme, 'background', Boolean(cardContext?.insideCard))
+	);
 	const barRadius = $derived(themeContext.activeTheme.chart?.barRadius);
 	const barBorderRadius = $derived<[number, number, number, number] | undefined>(
 		barRadius ? [0, barRadius, barRadius, 0] : undefined
@@ -437,6 +444,7 @@
 				data: indexes.map(() => 0),
 				orientation: 'horizontal',
 				segmentLabelSize: dataLabels.size,
+				haloColor: chartBackground,
 				formatTotal: ({ dataIndex }) =>
 					format(sumVisibleMembers(members, String(dataIndex), hiddenLegendNames))
 			})
