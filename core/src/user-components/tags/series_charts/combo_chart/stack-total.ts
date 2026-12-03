@@ -18,8 +18,7 @@ export const STACK_TOTAL_SERIES_ID_PREFIX = '__stack_total__:';
 export const STACK_TOTAL_HEADROOM_PX = 16;
 
 const LABEL_DISTANCE_PX = 6;
-/** Totals render this much larger than the segment labels. */
-const LABEL_SIZE_BUMP_PX = 2;
+/** Totals match the segment labels' size (as legacy did); bold sets them apart. */
 const DEFAULT_SEGMENT_LABEL_SIZE_PX = 11;
 /** Matches the halo on axis titles (echarts-themes.ts). */
 const HALO_WIDTH_PX = 3;
@@ -104,7 +103,7 @@ export function createStackTotalSeries(options: {
 			show: true,
 			position: options.orientation === 'vertical' ? 'top' : 'right',
 			distance: LABEL_DISTANCE_PX,
-			fontSize: (options.segmentLabelSize ?? DEFAULT_SEGMENT_LABEL_SIZE_PX) + LABEL_SIZE_BUMP_PX,
+			fontSize: options.segmentLabelSize ?? DEFAULT_SEGMENT_LABEL_SIZE_PX,
 			fontWeight: 800,
 			textBorderColor: options.haloColor,
 			textBorderWidth: HALO_WIDTH_PX,
@@ -123,7 +122,7 @@ export function createStackTotalSeries(options: {
 export function stackTotalRightGutterPx(labels: readonly string[], segmentLabelSize?: number) {
 	const longest = labels.reduce((max, label) => Math.max(max, label.length), 0);
 	if (longest === 0) return 0;
-	const fontSize = (segmentLabelSize ?? DEFAULT_SEGMENT_LABEL_SIZE_PX) + LABEL_SIZE_BUMP_PX;
+	const fontSize = segmentLabelSize ?? DEFAULT_SEGMENT_LABEL_SIZE_PX;
 	// ~0.65em per bold digit, plus the label's gap from the bar.
 	return Math.ceil(longest * fontSize * 0.65) + LABEL_DISTANCE_PX + 4;
 }

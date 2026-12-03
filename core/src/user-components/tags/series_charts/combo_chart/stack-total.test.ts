@@ -61,9 +61,9 @@ describe('createStackTotalSeries', () => {
 		expect(isStackTotalSeries(undefined)).toBe(false);
 	});
 
-	it('labels past the end of the bar, larger than the segment labels', () => {
+	it('labels past the end of the bar, at the same size as the segment labels', () => {
 		expect(series.label?.position).toBe('right');
-		expect(series.label?.fontSize).toBe(14);
+		expect(series.label?.fontSize).toBe(12);
 	});
 
 	it('outlines the total in the chart background so gridlines do not cross it', () => {
