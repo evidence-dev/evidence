@@ -1,4 +1,4 @@
-import { normalizeCredentials, type PostgresCredentials } from '../postgres/credentials';
+import type { PostgresCredentials } from '../postgres/credentials';
 
 /**
  * Redshift is Postgres-wire, so the execution-layer credentials are exactly the
@@ -8,5 +8,3 @@ import { normalizeCredentials, type PostgresCredentials } from '../postgres/cred
  * interchangeably, as it already does for Cube.
  */
 export type RedshiftCredentials = PostgresCredentials;
-
-export const normalizeRedshiftCredentials = normalizeCredentials;

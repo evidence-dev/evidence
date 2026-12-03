@@ -117,10 +117,6 @@ export class SandboxRpc {
 		this.#handlers.set(kind, handler);
 	}
 
-	removeHandler(kind: string): void {
-		this.#handlers.delete(kind);
-	}
-
 	/**
 	 * Feed every inbound, already-envelope-verified message here. Returns
 	 * `true` if it was an RPC request/response this instance consumed, `false`

@@ -211,7 +211,3 @@ export async function clearCredentials(): Promise<void> {
 		// File might not exist
 	}
 }
-
-export function getCredentialsPath(): string {
-	return CREDENTIALS_FILE;
-}

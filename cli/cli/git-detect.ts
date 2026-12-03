@@ -122,7 +122,3 @@ export async function detectRootPath(cwd: string, projectRoot: string): Promise<
 	if (rel.startsWith('..')) return null;
 	return rel.split(path.sep).join('/');
 }
-
-export async function detectHeadSha(cwd: string): Promise<string | null> {
-	return git(cwd, ['rev-parse', 'HEAD']);
-}

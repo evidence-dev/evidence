@@ -220,11 +220,4 @@ export class DimensionGridFilter extends Filter<DimensionGridValue> {
 	clearDimension(dimension: string): void {
 		this.setDimensionValue(dimension, undefined);
 	}
-
-	/**
-	 * Clear all selections
-	 */
-	clearAll(): void {
-		this.value = undefined;
-	}
 }

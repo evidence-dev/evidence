@@ -98,14 +98,6 @@ export function removeCondition(filter: ColumnFilter, index: number): void {
 	filter.conditions.splice(index, 1);
 }
 
-export function updateCondition(
-	filter: ColumnFilter,
-	index: number,
-	condition: FilterCondition
-): void {
-	filter.conditions[index] = condition;
-}
-
 // Generate SQL for different condition types
 export function generateConditionSQL(
 	columnId: string,

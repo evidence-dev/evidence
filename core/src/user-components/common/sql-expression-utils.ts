@@ -402,33 +402,6 @@ export function simplifyOutsideParentheses(str: string): string {
 }
 
 /**
- * Cleans a column expression by removing existing aliases and FILTER clauses
- */
-export function cleanColumnExpression(column: string): string {
-	let cleanColumn = column;
-
-	// First remove any existing alias
-	if (hasAlias(cleanColumn)) {
-		const simplified = simplifyOutsideParentheses(cleanColumn);
-		const asIndex = simplified.toLowerCase().indexOf(' as ');
-		if (asIndex > 0) {
-			cleanColumn = cleanColumn.substring(0, asIndex).trim();
-		}
-	}
-
-	// Then remove FILTER clause if present
-	const hasFilterClause = /FILTER\s*\(/i.test(cleanColumn);
-	if (hasFilterClause) {
-		const filterIndex = cleanColumn.search(/\s+FILTER\s*\(/i);
-		if (filterIndex !== -1) {
-			cleanColumn = cleanColumn.substring(0, filterIndex).trim();
-		}
-	}
-
-	return cleanColumn;
-}
-
-/**
  * Extracts the alias from a SQL column expression (everything after "AS")
  * @param column - The column string to extract alias from
  * @returns The alias if present, otherwise the original column name

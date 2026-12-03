@@ -423,28 +423,6 @@ export function generateSparklineId(valueColumn: string): string {
 }
 
 /**
- * Build sparkline query configuration from props
- */
-export function buildSparklineQueryConfig(props: {
-	x: string;
-	y: string;
-	type?: string;
-	date_range?: DateRangeObject;
-	date_grain?: string;
-}): SparklineQueryConfig {
-	const id = generateSparklineId(props.y);
-
-	return {
-		id,
-		xColumn: props.x,
-		yColumn: props.y,
-		type: props.type as 'line' | 'area' | 'bar',
-		date_range: props.date_range,
-		date_grain: props.date_grain
-	};
-}
-
-/**
  * Sparkline metadata interface for components
  */
 export interface Sparkline {

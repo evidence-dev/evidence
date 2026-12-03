@@ -163,7 +163,7 @@ import type { InlineQueries } from './inline-queries';
 
 // Re-export sparkline types and functions for components
 export type { SparklineQueryConfig, Sparkline, SparklineColumnProps } from './build-sparklines';
-export { generateSparklineId, buildSparklineQueryConfig } from './build-sparklines';
+export { generateSparklineId } from './build-sparklines';
 
 function buildFragmentQuery(
 	mainQuerySql: string,

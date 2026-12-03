@@ -93,16 +93,3 @@ export interface TitleProps {
 	info_link?: string;
 	info_link_title?: string;
 }
-
-/**
- * Helper to extract title props from a props object
- */
-export function extractTitleProps<T extends TitleProps>(props: T): TitleProps {
-	return {
-		title: props.title,
-		subtitle: props.subtitle,
-		info: props.info,
-		info_link: props.info_link,
-		info_link_title: props.info_link_title
-	};
-}

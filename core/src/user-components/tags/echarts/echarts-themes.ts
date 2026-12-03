@@ -616,7 +616,3 @@ const defaultThemes = buildThemes(DEFAULT_THEME);
 // Export default themes for fallback
 export const echartsLightTheme = createTheme(defaultThemes.light, 'light');
 export const echartsDarkTheme = createTheme(defaultThemes.dark, 'dark');
-export const echartsThemes = {
-	light: echartsLightTheme,
-	dark: echartsDarkTheme
-} as const;

@@ -1,4 +1,4 @@
-import { normalizeCredentials, type PostgresCredentials } from '../postgres/credentials';
+import type { PostgresCredentials } from '../postgres/credentials';
 
 /**
  * Cube's SQL API is Postgres-wire, so the execution-layer credentials are exactly
@@ -7,5 +7,3 @@ import { normalizeCredentials, type PostgresCredentials } from '../postgres/cred
  * client, CLI executor) consumes Cube and Postgres credentials interchangeably.
  */
 export type CubeCredentials = PostgresCredentials;
-
-export const normalizeCubeCredentials = normalizeCredentials;

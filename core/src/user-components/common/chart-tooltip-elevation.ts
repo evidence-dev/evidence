@@ -8,7 +8,6 @@ import { getContext, setContext } from 'svelte';
 // deliberately placed above the tooltip layer; it opts its own charts back on
 // top via this context. Absent the context, charts keep ECharts' default, so
 // page/editor tooltips stay below the pane (the behavior we want).
-export const ECHARTS_DEFAULT_TOOLTIP_Z_INDEX = 9999999;
 export const FLOATING_CHAT_PANE_Z_INDEX = 10000000;
 export const FLOATING_CHAT_CHART_TOOLTIP_Z_INDEX = 10000001;
 

@@ -552,23 +552,6 @@ export function buildCustomComponentRegistry(
 	return { tags, meta, collisions };
 }
 
-/**
- * Wrap raw component schemas into the `UserComponent` shape used by the
- * editor / docs layer. Custom components only contribute a schema — they
- * inline their body at transform time, so there's no Svelte component or
- * Filter class to wire up. Mirrors how the built-in `partial` tag exports
- * itself as `{ schema }` only.
- */
-export function customComponentsAsUserComponents(
-	tags: Record<string, Schema>
-): Record<string, UserComponent> {
-	const out: Record<string, UserComponent> = {};
-	for (const [name, schema] of Object.entries(tags)) {
-		out[name] = { schema: schema as UserComponent['schema'] };
-	}
-	return out;
-}
-
 function toRenderableArray(nodes: ReturnType<Node['transform']>): RenderableTreeNode[] {
 	// Transforms in this pipeline are synchronous (mirrors the partial tag).
 	const value = nodes as RenderableTreeNode | RenderableTreeNode[];

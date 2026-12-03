@@ -19,10 +19,6 @@ export class YAxisModel {
 		return this.#seriesForAllAxes.filter((series) => series.props.axis === this.axis);
 	}
 
-	get yValues() {
-		return this.series.map((series) => series.props.y);
-	}
-
 	get title() {
 		if (typeof this.options.title !== 'undefined') {
 			return this.options.title;

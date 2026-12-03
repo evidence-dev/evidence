@@ -8,47 +8,6 @@ export interface Range {
 }
 
 /**
- * validateSize - Validates and normalizes width and height values
- */
-export function validateSize(
-	height: number | string | undefined,
-	width: number | string | undefined
-): { height: number; width: number } {
-	let validatedHeight: number;
-	let validatedWidth: number;
-
-	if (height !== undefined) {
-		// If height was user-supplied
-		validatedHeight = Number(height);
-		if (Number.isNaN(validatedHeight)) {
-			// Input must be a number
-			throw Error('height must be a number');
-		}
-		if (validatedHeight <= 0) {
-			throw Error('height must be a positive number');
-		}
-	} else {
-		validatedHeight = 15;
-	}
-
-	if (width !== undefined) {
-		// If width was user-supplied
-		validatedWidth = Number(width);
-		if (Number.isNaN(validatedWidth)) {
-			// Input must be a number
-			throw Error('width must be a number');
-		}
-		if (validatedWidth <= 0) {
-			throw Error('width must be a positive number');
-		}
-	} else {
-		validatedWidth = 50;
-	}
-
-	return { height: validatedHeight, width: validatedWidth };
-}
-
-/**
  * getSparklineVizConfig - Generates ECharts configuration for a sparkline chart
  *
  * `themeColors` should carry resolved shadcn tokens (foreground for the hover

@@ -66,13 +66,6 @@ export function setPageState(state: Partial<PageState>): void {
 }
 
 /**
- * Set page data specifically.
- */
-export function setPageData(data: PageData): void {
-	_pageState.data = data;
-}
-
-/**
  * Context-based page state for component trees.
  */
 export function setPageStateContext(state: PageState): void {

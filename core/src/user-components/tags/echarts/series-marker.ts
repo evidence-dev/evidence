@@ -153,17 +153,3 @@ function getLineMarkerHtml(color: string, lineStyle?: LineStyleType): string {
 	// Solid line (default)
 	return `<span style="display:inline-block;margin-right:4px;width:14px;height:2.5px;background:${color};vertical-align:middle;"></span>`;
 }
-
-/**
- * Gets CSS classes for line marker styling in Tailwind/Svelte contexts.
- * Returns the appropriate classes for dashed/dotted/solid line markers.
- */
-export function getLineMarkerClasses(lineStyle?: LineStyleType): {
-	useBorder: boolean;
-	borderStyle?: string;
-} {
-	if (lineStyle === 'dashed' || lineStyle === 'dotted') {
-		return { useBorder: true, borderStyle: lineStyle };
-	}
-	return { useBorder: false };
-}

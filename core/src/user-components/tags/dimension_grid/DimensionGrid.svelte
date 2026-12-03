@@ -18,7 +18,6 @@
 	import type { Catalog } from '../../../connection';
 	import { getInlineQueryMetadataContext } from '../../../metadata/inline-query-metadata.svelte';
 	import DimensionCut, { type DimensionQueryRow } from './DimensionCut.svelte';
-	import { setDimensionGridContext } from './dimension-grid-context';
 	import type { DimensionGridFilter } from './DimensionGridFilter.svelte';
 	import { Label } from '../../../shadcn/components/ui/label';
 	import { dimensionGridSql, detectDimensions, type DimensionGridSqlProps } from './sql';
@@ -232,14 +231,6 @@
 	});
 
 	setupRenderReadiness('dimension_grid', () => !loading);
-
-	// Context for child components
-	setDimensionGridContext({
-		filter,
-		multiple,
-		fmt,
-		metricLabel
-	});
 
 	// Handle selection toggle
 	function handleToggle(dimension: string, value: string) {

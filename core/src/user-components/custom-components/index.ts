@@ -28,7 +28,6 @@ export {
 	buildCustomComponentTag,
 	parseCustomComponentMeta,
 	tagNameForComponentPath,
-	customComponentsAsUserComponents,
 	replaceSlotPlaceholders,
 	dissolveRemainingSlotPlaceholders,
 	type CustomComponentMeta

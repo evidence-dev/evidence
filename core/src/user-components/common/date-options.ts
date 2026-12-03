@@ -193,11 +193,6 @@ export function isCategoryAxisGrain(grain: string | undefined): boolean {
 
 export type DateGrain = (typeof DATE_GRAINS)[number];
 
-/** Mapping of date grain keys to their human-readable labels */
-export const DATE_GRAIN_LABELS = Object.fromEntries(
-	DATE_GRAIN_DEFINITIONS.map((d) => [d.key, d.label])
-) as Record<string, string>;
-
 /** Mapping of date grain keys to their default display format codes */
 export const DATE_GRAIN_DEFAULT_FORMATS = Object.fromEntries(
 	DATE_GRAIN_DEFINITIONS.map((d) => [d.key, d.defaultFormat])

@@ -394,41 +394,6 @@ export function getColorForValue(value: number, scaleResult: ColorScaleResult): 
 	return scaleResult.scale(value).hex();
 }
 
-/**
- * Pre-computes colors for all features in a dataset.
- * Useful for map layers where we want to store colors in feature properties.
- *
- * @param data - Array of data rows
- * @param valueColumn - Column name containing the values to color
- * @param options - Color scale configuration
- * @returns Map of index -> hex color, plus the ColorScaleResult
- */
-export function precomputeColors<T extends Record<string, unknown>>(
-	data: T[],
-	valueColumn: string,
-	options: ColorScaleOptions
-): { colors: Map<number, string>; scaleResult: ColorScaleResult } | null {
-	// Extract values
-	const values = data
-		.map((row) => Number(row[valueColumn]))
-		.filter((v) => !isNaN(v) && isFinite(v));
-
-	// Create scale
-	const scaleResult = createColorScale(values, options);
-	if (!scaleResult) {
-		return null;
-	}
-
-	// Pre-compute colors for each row
-	const colors = new Map<number, string>();
-	data.forEach((row, idx) => {
-		const value = Number(row[valueColumn]);
-		colors.set(idx, getColorForValue(value, scaleResult));
-	});
-
-	return { colors, scaleResult };
-}
-
 // ============================================================================
 // Categorical Color Assignment
 // ============================================================================

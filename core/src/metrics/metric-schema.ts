@@ -93,11 +93,6 @@ export function extractCrossViewRefs(sql: string): string[] {
 	return [...sql.matchAll(crossViewRefRegex())].map((m) => m[1]);
 }
 
-/** True when a metric's `sql` composes other metrics (a calculated/derived metric). */
-export function isCalculatedMetric(sql: string): boolean {
-	return extractMetricRefs(sql).length > 0;
-}
-
 /**
  * Return every cycle in a metric reference graph. Reports ALL cycles (not just
  * the first) so a file with two independent bad pairs surfaces both — and so
@@ -142,16 +137,14 @@ function findAllMetricCycles(graph: Map<string, string[]>): string[][] {
  * source for a metric's field, return a "quote it" hint we append to the
  * schema error — one source of truth for editor squiggles AND AI tools.
  */
-function findCommentGotcha(
-	content: string,
-	metricName: string,
-	field: string
-): string | undefined {
+function findCommentGotcha(content: string, metricName: string, field: string): string | undefined {
 	const lines = content.split('\n');
 	// Walk from the metric key downward to find `<field>: #...` within the block.
 	// Bare regex is enough here — we don't need a real YAML AST to spot the
 	// pattern authored on one line, and this only runs when zod already failed.
-	const keyPattern = new RegExp(`^\\s*${metricName.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&')}\\s*:`);
+	const keyPattern = new RegExp(
+		`^\\s*${metricName.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&')}\\s*:`
+	);
 	const start = lines.findIndex((l) => keyPattern.test(l));
 	if (start < 0) return undefined;
 	const fieldPattern = new RegExp(`^(\\s*)${field}\\s*:\\s+(#.*)$`);
