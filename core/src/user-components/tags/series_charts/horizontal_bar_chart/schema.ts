@@ -1,6 +1,6 @@
 import type { UserComponentSchema } from '../../../types';
 import { schema as comboChartSchema } from '../combo_chart/schema';
-import { schema as seriesSchema } from '../combo_chart/series/schema';
+import { barDataLabelsAttribute } from '../combo_chart/series/schema';
 import { barOptionsAttribute } from '../bar/schema';
 import {
 	and,
@@ -113,7 +113,7 @@ export const schema = {
 			},
 			x_axis_options: comboChartSchema.attributes.x_axis_options,
 			y_axis_options: comboChartSchema.attributes.y_axis_options,
-			data_labels: seriesSchema.attributes.data_labels,
+			data_labels: barDataLabelsAttribute,
 			...TOOLTIP_FIELDS_ATTRIBUTE,
 			bar_options: barOptionsAttribute,
 			stacked: {

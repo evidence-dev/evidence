@@ -37,6 +37,15 @@
 	import { getElevatedChartTooltipCss } from '../../../common/chart-tooltip-elevation';
 	import { untrack } from 'svelte';
 	import { setComboChartContext } from '../combo_chart/combo-chart-context';
+	import {
+		TOOLTIP_DIVIDER,
+		createStackTotalSeries,
+		isStackTotalSeries,
+		stackTotalRightGutterPx,
+		sumVisibleMembers,
+		tooltipTotalRow,
+		type StackMember
+	} from '../combo_chart/stack-total';
 	import type { ReferenceModel } from '../combo_chart/references/types';
 	import { ReferenceLineStaticModel } from '../combo_chart/references/reference_line/ReferenceLineStaticModel.svelte';
 	import { ReferenceAreaStaticModel } from '../combo_chart/references/reference_area/ReferenceAreaStaticModel.svelte';
@@ -388,6 +397,52 @@
 		registerChildError: (getError) => childErrors.register(getError)
 	});
 
+	/**
+	 * Series names the legend has hidden. Read (not tracked) by the stack-total
+	 * label; CustomLegend updates it before ECharts re-renders.
+	 */
+	let hiddenLegendNames: ReadonlySet<string> = new Set();
+
+	// The total-carrying series for `data_labels={ show_stacked_total=true }`,
+	// plus what the tooltip and grid need from it.
+	function buildStackTotal(
+		seriesConfigs: SeriesOption[],
+		categoryCount: number,
+		dataLabels: NonNullable<typeof props.data_labels>
+	) {
+		const members: StackMember[] = seriesConfigs.flatMap((s) => {
+			if (s.type !== 'bar') return [];
+			const values = new Map<string, number>();
+			(s.data ?? []).forEach((item, index) => {
+				const raw = typeof item === 'object' && item !== null && 'value' in item ? item.value : item;
+				const value = Number(raw);
+				if (raw !== null && raw !== undefined && Number.isFinite(value)) {
+					values.set(String(index), value);
+				}
+			});
+			return [{ name: String(s.name ?? ''), values }];
+		});
+
+		const indexes = Array.from({ length: categoryCount }, (_, i) => String(i));
+		const allTotals = indexes.map((key) => sumVisibleMembers(members, key, new Set()));
+		const range = { min: Math.min(...allTotals), max: Math.max(...allTotals) };
+		const format = (total: number) =>
+			formatValue(total, dataLabels.fmt ?? x_fmt, total.toString(), range);
+
+		return {
+			format,
+			rightGutterPx: stackTotalRightGutterPx(allTotals.map(format), dataLabels.size),
+			series: createStackTotalSeries({
+				stack: 'stack1',
+				data: indexes.map(() => 0),
+				orientation: 'horizontal',
+				segmentLabelSize: dataLabels.size,
+				formatTotal: ({ dataIndex }) =>
+					format(sumVisibleMembers(members, String(dataIndex), hiddenLegendNames))
+			})
+		};
+	}
+
 	// Build ECharts options for horizontal bar chart
 	const options: EChartsOption = $derived.by(() => {
 		if (!xColumnName || !yColumnName || !data.length) {
@@ -530,6 +585,13 @@
 			});
 		}
 
+		// Stack totals (see combo_chart/stack-total.ts): a zero-height bar at the
+		// end of the stack whose label is the sum of the visible segments.
+		const stackTotal =
+			props.stacked && dataLabels.show_stacked_total
+				? buildStackTotal(seriesConfigs, categories.length, dataLabels)
+				: undefined;
+
 		// For horizontal bars: xAxis is value, yAxis is category
 		// Build xAxis config from YAxisModel (value axis) and transform it for horizontal orientation
 		// Note: YAxisModel returns { show: false } when no series are registered, so we must override it
@@ -600,11 +662,12 @@
 			},
 			xAxis: xAxisConfig,
 			yAxis: yAxisConfig,
-			series: [...seriesConfigs, ...referencesSeries],
+			series: [...seriesConfigs, ...(stackTotal ? [stackTotal.series] : []), ...referencesSeries],
 			grid: {
 				top: chartMarginPx + 8 + topPadding,
 				left: chartMarginPx,
-				right: chartMarginPx,
+				// Room past the longest bar for its total label.
+				right: chartMarginPx + (stackTotal?.rightGutterPx ?? 0),
 				// Matches ComboChart: reserve space for the x-axis title graphic only when
 				// it's actually visible; otherwise labels-only fits in a tighter footer.
 				// Labels margin bumped to 8 (was 6/8) so both branches include a touch more
@@ -623,6 +686,7 @@
 
 					type TooltipParam = {
 						name?: string;
+						seriesId?: string;
 						value?: number | null;
 						marker?: string;
 						seriesName?: string;
@@ -647,9 +711,11 @@
 					const tooltipTitle = `<span class="font-semibold">${escapeHtml(category)}</span>`;
 					const xAxisTitle = xAxisTitleModel.title || xProcessed?.displayAlias || '';
 
-					const tooltipRows = params
-						.filter((p) => p.value !== null && p.value !== undefined)
-						.flatMap((p) => {
+					const shownParams = params.filter(
+						(p) =>
+							p.value !== null && p.value !== undefined && !isStackTotalSeries({ id: p.seriesId })
+					);
+					const seriesRows = shownParams.flatMap((p) => {
 							const formatted = formatValue(p.value, x_fmt, p.value?.toString(), minMax);
 							const extras =
 								p.data && typeof p.data === 'object' && !Array.isArray(p.data)
@@ -674,6 +740,17 @@
 							`;
 							return [primaryRow, ...extraRows];
 						});
+
+					// Horizontal stacks read left to right, which already matches
+					// the row order, so the Total row just closes the list.
+					const total = shownParams.reduce((sum, p) => sum + (Number(p.value) || 0), 0);
+					const tooltipRows = stackTotal
+						? [
+								...seriesRows,
+								TOOLTIP_DIVIDER,
+								tooltipTotalRow(localeContext.t('common.total'), stackTotal.format(total))
+							]
+						: seriesRows;
 
 					return `
 					<div class="flex flex-col">
@@ -714,7 +791,10 @@
 
 	<div class="relative z-0 flex min-h-0 flex-1 flex-col justify-end">
 		{#if chart && legend && legend_location === 'top'}
-			<CustomLegend chartInstance={chart} />
+			<CustomLegend
+				chartInstance={chart}
+				onHiddenSeriesChange={(hidden) => (hiddenLegendNames = hidden)}
+			/>
 		{/if}
 
 		<ECharts
@@ -725,7 +805,10 @@
 		/>
 
 		{#if chart && legend && legend_location === 'bottom'}
-			<CustomLegend chartInstance={chart} />
+			<CustomLegend
+				chartInstance={chart}
+				onHiddenSeriesChange={(hidden) => (hiddenLegendNames = hidden)}
+			/>
 		{/if}
 
 		{#if loading}

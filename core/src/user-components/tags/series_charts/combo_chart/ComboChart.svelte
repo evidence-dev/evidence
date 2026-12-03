@@ -60,6 +60,17 @@
 	import { getMetricsCatalogContext } from '../../../../metrics/metrics-catalog';
 	import { componentSqlEnv, queryConfigForRole, stableQueries } from '../../../component-sql';
 	import { comboChartSql, resolveComboChartSqlContext } from './sql';
+	import {
+		STACK_TOTAL_HEADROOM_PX,
+		TOOLTIP_DIVIDER,
+		createStackTotalSeries,
+		isStackTotalSeries,
+		readComboPoint,
+		sumVisibleMembers,
+		tooltipTotalRow,
+		type StackMember
+	} from './stack-total';
+	import { coerceNumber } from '../../../common/process-variables';
 	import type { SQLQueryConfig } from '../../../common/sql-options';
 
 	export type ComboChartUserProps = UserComponentProps<typeof schema>;
@@ -579,7 +590,11 @@
 
 	const seriesComputed = $derived.by(() => {
 		if (!xColumnName) {
-			return { options: [...referencesSeries], modelByIndex: [] as (SeriesModel | undefined)[] };
+			return {
+				options: [...referencesSeries],
+				modelByIndex: [] as (SeriesModel | undefined)[],
+				totalsByStack: new Map<string, StackTotalInfo>()
+			};
 		}
 
 		// Track cumulative series count for color palette indexing
@@ -638,11 +653,92 @@
 			applyLineMarkerVisibility(s);
 		}
 
-		return { options: [...dataSeries, ...referencesSeries], modelByIndex };
+		const stackTotals = buildStackTotals(dataSeries, modelByIndex);
+		for (const _ of stackTotals.series) modelByIndex.push(undefined);
+
+		return {
+			options: [...dataSeries, ...stackTotals.series, ...referencesSeries],
+			modelByIndex,
+			totalsByStack: stackTotals.byStack
+		};
 	});
+
+	/**
+	 * Series names the legend has hidden. Read (not tracked) by the stack-total
+	 * label and tooltip; CustomLegend updates it before ECharts re-renders.
+	 */
+	let hiddenLegendNames: ReadonlySet<string> = new Set();
+
+	type StackTotalInfo = {
+		members: StackMember[];
+		format: (total: number) => string;
+	};
+
+	// Adds a zero-height total-carrying bar series (see stack-total.ts) for every
+	// stack that has a member with `data_labels={ show_stacked_total=true }`.
+	function buildStackTotals(
+		dataSeries: SeriesOption[],
+		modelByIndex: (SeriesModel | undefined)[]
+	): { series: SeriesOption[]; byStack: Map<string, StackTotalInfo> } {
+		const byStack = new Map<string, StackTotalInfo>();
+		const series: SeriesOption[] = [];
+
+		// Per stack: its members, and each x position once (key → raw x value).
+		const stacks = new Map<
+			string,
+			{ members: StackMember[]; xs: Map<string, string | number | Date> }
+		>();
+		const wanted = new Map<string, SeriesModel>();
+		dataSeries.forEach((s, index) => {
+			if (s.type !== 'bar' || typeof s.stack !== 'string') return;
+			const entry = stacks.get(s.stack) ?? {
+				members: [] as StackMember[],
+				xs: new Map<string, string | number | Date>()
+			};
+			stacks.set(s.stack, entry);
+			const values = new Map<string, number>();
+			for (const item of s.data ?? []) {
+				const point = readComboPoint(item);
+				if (!point) continue;
+				const key = String(point.x);
+				values.set(key, point.y);
+				const { x } = point;
+				const rawX = typeof x === 'string' || typeof x === 'number' || x instanceof Date ? x : key;
+				if (!entry.xs.has(key)) entry.xs.set(key, rawX);
+			}
+			entry.members.push({ name: String(s.name ?? ''), values });
+			const model = modelByIndex[index];
+			if (model?.showStackedTotal && !wanted.has(s.stack)) wanted.set(s.stack, model);
+		});
+
+		for (const [stack, model] of wanted) {
+			const { members, xs } = stacks.get(stack)!;
+			const allTotals = [...xs.keys()].map((key) => sumVisibleMembers(members, key, new Set()));
+			const range = { min: Math.min(...allTotals), max: Math.max(...allTotals) };
+			const fmt = model.resolvedDataLabels.fmt ?? model.fmt;
+			const format = (total: number) =>
+				localeContext.formatValue(total, fmt, total.toString(), range);
+			byStack.set(stack, { members, format });
+			series.push(
+				createStackTotalSeries({
+					stack,
+					data: [...xs.values()].map((x) => [x, 0]),
+					orientation: 'vertical',
+					segmentLabelSize: coerceNumber(model.resolvedDataLabels.size),
+					formatTotal: ({ value }) => {
+						const x = Array.isArray(value) ? value[0] : undefined;
+						return format(sumVisibleMembers(members, String(x), hiddenLegendNames));
+					}
+				})
+			);
+		}
+
+		return { series, byStack };
+	}
 
 	const seriesOptions = $derived(seriesComputed.options);
 	const seriesModelBySeriesIndex = $derived(seriesComputed.modelByIndex);
+	const totalsByStack = $derived(seriesComputed.totalsByStack);
 	const hasDataLabels = $derived(
 		seriesOptions.some((series) => 'label' in series && series.label?.show)
 	);
@@ -656,8 +752,8 @@
 		color: effectiveColorPalette,
 		toolbox,
 		grid: {
-			// +8 accounts for y-axis label
-			top: chartMarginPx + 8 + topPadding,
+			// +8 accounts for y-axis label; stack totals sit above the tallest bar.
+			top: chartMarginPx + 8 + topPadding + (totalsByStack.size > 0 ? STACK_TOTAL_HEADROOM_PX : 0),
 			left: chartMarginPx,
 			right: chartMarginPx,
 			// Reserve space for the x-axis title graphic only when it's actually visible;
@@ -692,6 +788,10 @@
 
 				// If no params after filtering, fall back to all params
 				const preFilteredDisplayParams = filteredParams.length > 0 ? filteredParams : params;
+				// Stack totals only join a tooltip that lists every series, so a
+				// total never sums rows the reader can't see.
+				const showStackTotals =
+					totalsByStack.size > 0 && (hoveredSeriesIndex === null || filteredParams.length === 0);
 
 				// Drop params whose seriesIndex no longer maps to a live series.
 				// This happens transiently when the series list shrinks — e.g.
@@ -700,7 +800,10 @@
 				// before its next render. Without this filter the map below
 				// dereferences `undefined.tooltip` and crashes the chart.
 				const displayParams = preFilteredDisplayParams.filter(
-					(p) => seriesOptions[p.seriesIndex] !== undefined && shouldDisplayTooltipParam(p)
+					(p) =>
+						seriesOptions[p.seriesIndex] !== undefined &&
+						!isStackTotalSeries(seriesOptions[p.seriesIndex]) &&
+						shouldDisplayTooltipParam(p)
 				);
 
 				if (displayParams.length === 0) return '';
@@ -768,6 +871,8 @@
 						: [];
 
 					return {
+						seriesIndex: p.seriesIndex,
+						rawValue,
 						seriesType: p.seriesType,
 						marker,
 						axisName: axis.title,
@@ -875,6 +980,38 @@
 						return [row, ...item.extrasRows];
 					};
 
+					// With stack totals: each stack's rows top segment first, a
+					// divider, then its bold Total row. Other series (lines etc.)
+					// follow under one more divider.
+					const renderRows = (list: typeof items): string[] => {
+						if (!showStackTotals) return list.flatMap(renderItemBlock);
+						const groups = new Map<string, typeof items>();
+						const rest: typeof items = [];
+						for (const item of list) {
+							const option = seriesOptions[item.seriesIndex];
+							const stack = 'stack' in option ? option.stack : undefined;
+							if (typeof stack === 'string' && totalsByStack.has(stack)) {
+								groups.set(stack, [...(groups.get(stack) ?? []), item]);
+							} else {
+								rest.push(item);
+							}
+						}
+						const blocks: string[][] = [];
+						for (const [stack, members] of groups) {
+							const total = members.reduce((sum, m) => sum + (Number(m.rawValue) || 0), 0);
+							blocks.push([
+								...[...members].reverse().flatMap(renderItemBlock),
+								TOOLTIP_DIVIDER,
+								tooltipTotalRow(
+									localeContext.t('common.total'),
+									totalsByStack.get(stack)!.format(total)
+								)
+							]);
+						}
+						if (rest.length > 0) blocks.push(rest.flatMap(renderItemBlock));
+						return blocks.flatMap((block, i) => (i === 0 ? block : [TOOLTIP_DIVIDER, ...block]));
+					};
+
 					if (pointTitleValue) {
 						tooltipTitle = `<span class="font-semibold">${escapeHtml(pointTitleValue)}</span>`;
 						tooltipRows = [
@@ -882,11 +1019,11 @@
 								<span>${escapeHtml(xName)}</span>
 								<span class="text-right">${escapeHtml(formattedXValue)}</span>
 							`,
-							...items.flatMap(renderItemBlock)
+							...renderRows(items)
 						];
 					} else {
 						tooltipTitle = `<span class="font-semibold">${escapeHtml(formattedXValue)}</span>`;
-						tooltipRows = items.flatMap(renderItemBlock);
+						tooltipRows = renderRows(items);
 					}
 				}
 
@@ -1153,7 +1290,10 @@
 		ontouchend={zoom ? handlePointerUp : undefined}
 	>
 		{#if chart && legend && legend_location === 'top'}
-			<CustomLegend chartInstance={chart} />
+			<CustomLegend
+				chartInstance={chart}
+				onHiddenSeriesChange={(hidden) => (hiddenLegendNames = hidden)}
+			/>
 		{/if}
 
 		<ECharts
@@ -1170,7 +1310,10 @@
 		/>
 
 		{#if chart && legend && legend_location === 'bottom'}
-			<CustomLegend chartInstance={chart} />
+			<CustomLegend
+				chartInstance={chart}
+				onHiddenSeriesChange={(hidden) => (hiddenLegendNames = hidden)}
+			/>
 		{/if}
 
 		{#if loading}

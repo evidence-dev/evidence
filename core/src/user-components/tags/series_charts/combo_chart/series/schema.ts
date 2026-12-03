@@ -57,6 +57,89 @@ echarts_options={
 	affectsQuery: false
 } as const satisfies UserComponentAttribute;
 
+const dataLabelsPosition = z
+	.enum(['above', 'below', 'left', 'right', 'middle'], {
+		description: 'Position the label relative to its data point'
+	})
+	.transform((value) => {
+		// Convert our values to ECharts values
+		if (value === 'above') return 'top';
+		if (value === 'below') return 'bottom';
+		if (value === 'middle') return 'inside';
+		return value;
+	});
+
+/** `data_labels` fields shared by every series type. */
+const dataLabelsShape = {
+	position: dataLabelsPosition,
+	fmt: setZodMetadata(
+		z
+			.union([
+				z.enum(FMT_OPTIONS, {
+					description: 'Format the label value. Defaults to series or axis fmt.'
+				}),
+				z.string()
+			])
+			.optional(),
+		{ supportsVariables: true }
+	),
+	size: z.number({ description: 'Font size in px' }).optional().default(11),
+	distance: z
+		.number({ description: 'How far the label is from the data point' })
+		.optional()
+		.default(5),
+	rotate: z.number({ description: 'Rotate each label (degrees)' }).optional().default(0),
+	color: z.string({ description: 'Change the text color of the labels' }).optional(),
+	border_color: z
+		.string({
+			description: 'Change the border color surrounding text labels, defaults to chart background'
+		})
+		.optional(),
+	show_overlap: z
+		.boolean({
+			description: 'Show labels for every point even when they overlap'
+		})
+		.optional()
+		.default(false)
+};
+
+/**
+ * `data_labels` for bar series (bar, bar_chart, horizontal_bar_chart). Adds
+ * `show_stacked_total`, and lets `position` be omitted when only the totals
+ * should show.
+ */
+const barDataLabelsSchema = z
+	.object({
+		...dataLabelsShape,
+		position: dataLabelsPosition.optional(),
+		show_stacked_total: z
+			.boolean({
+				description:
+					'Show the total of each stack in bold above the bar (right of it on horizontal bars), plus a Total row in the tooltip. Stacked bars only; ignored for 100% stacks.'
+			})
+			.optional()
+			.default(false)
+	})
+	.refine((labels) => labels.position !== undefined || labels.show_stacked_total, {
+		message: 'Required',
+		path: ['position']
+	});
+
+/**
+ * Resolved `data_labels` as series components see them. Only bar series set
+ * `show_stacked_total`; for every other series it is absent.
+ */
+export type SeriesDataLabels = Omit<z.output<typeof barDataLabelsSchema>, 'show_stacked_total'> & {
+	show_stacked_total?: boolean;
+};
+
+export const barDataLabelsAttribute = {
+	description: 'Label each bar with its value',
+	type: ZodAttribute.create(barDataLabelsSchema),
+	required: false,
+	default: {}
+} as const satisfies UserComponentAttribute;
+
 export const schema = {
 	render: 'series',
 	category: 'chart_slot',
@@ -105,49 +188,7 @@ export const schema = {
 		...TOOLTIP_FIELDS_ATTRIBUTE,
 		data_labels: {
 			description: 'Label each point in the series with its value',
-			type: ZodAttribute.create(
-				z.object({
-					position: z
-						.enum(['above', 'below', 'left', 'right', 'middle'], {
-							description: 'Position the label relative to its data point'
-						})
-						.transform((value) => {
-							// Convert our values to ECharts values
-							if (value === 'above') return 'top';
-							if (value === 'below') return 'bottom';
-							if (value === 'middle') return 'inside';
-							return value;
-						}),
-					fmt: setZodMetadata(
-						z
-							.union([
-								z.enum(FMT_OPTIONS, {
-									description: 'Format the label value. Defaults to series or axis fmt.'
-								}),
-								z.string()
-							])
-							.optional(),
-						{ supportsVariables: true }
-					),
-					size: z.number({ description: 'Font size in px' }).optional().default(11),
-					distance: z
-						.number({ description: 'How far the label is from the data point' })
-						.optional()
-						.default(5),
-					rotate: z.number({ description: 'Rotate each label (degrees)' }).optional().default(0),
-					color: z.string({ description: 'Change the text color of the labels' }).optional(),
-					border_color: z
-						.string({
-							description:
-								'Change the border color surrounding text labels, defaults to chart background'
-						})
-						.optional(),
-					show_overlap: z
-						.boolean({ description: 'Show labels for every point even when they overlap' })
-						.optional()
-						.default(false)
-				})
-			),
+			type: ZodAttribute.create(z.object(dataLabelsShape)),
 			required: false,
 			default: {}
 		}
@@ -162,14 +203,22 @@ export const schema = {
 		// supplies its own aggregate (validated by `metricExists`).
 		ifCondition(
 			notMetric,
-			validateSqlExpression('y', 'data', 'select', { getTableNameFromParent: true })
+			validateSqlExpression('y', 'data', 'select', {
+				getTableNameFromParent: true
+			})
 		),
 		ifCondition(
 			notMetric,
-			validateSqlExpression('y2', 'data', 'select', { getTableNameFromParent: true })
+			validateSqlExpression('y2', 'data', 'select', {
+				getTableNameFromParent: true
+			})
 		),
-		validateSqlExpression('series', 'data', 'select', { getTableNameFromParent: true }),
-		validateSqlExpression('tooltip_fields', 'data', 'select', { getTableNameFromParent: true }),
+		validateSqlExpression('series', 'data', 'select', {
+			getTableNameFromParent: true
+		}),
+		validateSqlExpression('tooltip_fields', 'data', 'select', {
+			getTableNameFromParent: true
+		}),
 		ifCondition(notMetric, axisHasAggregation('x', 'y', { getXFromParent: true })),
 		validateFormatCode('fmt'),
 		validateTooltipFieldFormats,

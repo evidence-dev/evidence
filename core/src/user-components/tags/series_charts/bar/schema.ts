@@ -2,7 +2,8 @@ import type { UserComponentAttribute, UserComponentSchema } from '../../../types
 import omit from 'lodash/omit';
 import {
 	schema as seriesSchema,
-	seriesEchartsOptionsAttribute
+	seriesEchartsOptionsAttribute,
+	barDataLabelsAttribute
 } from '../combo_chart/series/schema';
 import { ZodAttribute } from '../../../common/zod-attribute';
 import { z } from 'zod';
@@ -25,6 +26,7 @@ export const schema = {
 	description: 'Add a bar series to a [combo_chart](/components/combo_chart)',
 	attributes: {
 		...omit(seriesSchema.attributes, 'type'),
+		data_labels: barDataLabelsAttribute,
 		options: barOptionsAttribute,
 		echarts_options: seriesEchartsOptionsAttribute,
 		stacked: {
