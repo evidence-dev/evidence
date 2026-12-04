@@ -18,3 +18,7 @@ vite.config.ts.timestamp-*
 
 # snowflake-sdk log output (created when running queries locally)
 snowflake.log
+
+# Finder folder icon
+.icon.icns
+Icon?

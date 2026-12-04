@@ -11,6 +11,7 @@ import { formatValue } from '../../../../formatValue';
 import type { Column } from '../../../../interfaces/query-service';
 import { getEchartsType, type EChartsAxisType } from '../../../../common/typeConversions';
 import { getMinMax } from '../../../../getMinMax';
+import { coerceBoolean } from '../../../../common/process-variables';
 import type { YAxisModel } from '../YAxisModel.svelte';
 import type { OptionName } from 'echarts/types/src/util/types.js';
 import { Query } from '../../../../../Query.svelte';
@@ -215,6 +216,20 @@ export class SeriesModel {
 	/** Whether this series uses stacking */
 	get isStacked(): boolean {
 		return this.props.isStacked ?? false;
+	}
+
+	/**
+	 * Whether this series asks for its stack's total label
+	 * (`data_labels={ show_stacked_total=true }`). Only stacked bars qualify;
+	 * a 100% stack always totals 100%, so it is skipped.
+	 */
+	get showStackedTotal(): boolean {
+		return (
+			this.type === 'bar' &&
+			this.isStacked &&
+			!this.props.percentageStack &&
+			coerceBoolean(this.resolvedDataLabels.show_stacked_total) === true
+		);
 	}
 
 	/** The chart type for this series */
