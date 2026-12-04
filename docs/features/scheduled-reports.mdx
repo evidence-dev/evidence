@@ -50,7 +50,7 @@ The schedule form walks through the following:
 2. **Recipients** (email) — Specific users, or a [group](/features/page-level-access-control#groups).
 3. **Delivery** — **On a schedule** (recurring) or **Send now** (one-off).
 4. **Schedule** — A friendly recurrence (daily, every weekday, weekly, or monthly), a time, and a timezone. Advanced schedules can use a custom cron expression.
-5. **Format** — Page orientation, color scheme (light or dark), margins, cards, page colors, and which sections to hide. Dark reports keep the page's theme background colors; light reports print on white by default unless "page colors" is enabled.
+5. **Format** — For email, the attachments to send (PDF, Excel, or both). For the PDF: page orientation, color scheme (light or dark), margins, cards, page colors, and which sections to hide. Dark reports keep the page's theme background colors; light reports print on white by default unless "page colors" is enabled.
 6. **Email** — Subject line and an optional personal message that accompanies the report.
 
 ## Delivery destinations
@@ -58,6 +58,15 @@ The schedule form walks through the following:
 ### Email
 
 Email is the default destination. You can schedule report email delivery to specific users or a group, set a subject, and optionally add a personal message that appears alongside the report.
+
+#### Attachments
+
+Admins and developers find the attachments under **Advanced options → Format**. **Advanced options** starts collapsed, so expand it first. Viewers find them under **Format & schedule**. Choose which attachments each email includes:
+
+- **PDF**: the rendered report. This is the default.
+- **Excel (data)**: an Excel workbook with a data sheet per component, like **Download Data** on the published page.
+
+You can select both, but at least one must stay selected. The PDF settings only appear while **PDF** is selected. Slack posts always use the PDF.
 
 ### Slack
 

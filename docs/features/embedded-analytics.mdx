@@ -187,6 +187,7 @@ Creates a secure embed session and returns a single-use embed URL.
 | `colorScheme` | string  | No       | Report color scheme: `"light"` (default) or `"dark"` |
 | `enableAIChat` | boolean | No      | Show the AI chat widget inside the embed (default: false) |
 | `enableScheduling` | boolean | No  | Let the user schedule the page by email (default: false). Requires an `email` attribute |
+| `role` | string | No | [Access role](#access-roles) the viewer's queries run as. Databricks and Athena only |
 
 #### Report Color Scheme
 
@@ -212,6 +213,21 @@ Set `enableScheduling` to `true` and include an `email` attribute to add a **Sch
 The `email` attribute comes from your backend, so it is the only recipient allowed: users can't send reports to any other address. Scheduled reports render with the same identity and attributes as the user's embed session, so row-level security applies exactly as it does in the embed.
 
 Each new session you create for a user updates their existing schedules with that session's attributes, including `email`. To move a user's reports to a new address, create their next session with the new `email` attribute. Emails include an unsubscribe link.
+
+#### Access roles
+
+With the [Databricks](/direct-connectors/databricks#access-roles) or [Athena](/direct-connectors/athena#row-level-security) direct connector, set `role` to run the embedded viewer's queries as one of your access roles. The value must match a role name configured under **Settings → Access Rules**.
+
+```json
+{
+	"userId": "customer-4821",
+	"role": "sales_team_emea"
+}
+```
+
+When you set `role`, `userId` can be any identifier for the viewer and does not need to belong to a member of your Evidence organization. On a direct connector without `role`, `userId` must belong to an organization member.
+
+Evidence rejects the request with a `400` and an issue on the `role` path when the role name is not configured, or when your warehouse does not support access roles.
 
 #### User Attributes
 
