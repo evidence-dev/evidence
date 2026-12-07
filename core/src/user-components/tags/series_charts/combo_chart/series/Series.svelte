@@ -17,10 +17,14 @@
 	import type { DataPoint, UserComponentProps } from '../../../../types';
 	import type { SeriesOption } from 'echarts';
 	import { getComboChartContext } from '../combo-chart-context';
-	import { schema } from './schema';
+	import { schema, type SeriesDataLabels } from './schema';
 	import { onMount } from 'svelte';
 
-	export type SeriesUserProps = UserComponentProps<typeof schema>;
+	// Bar series pass the wider bar `data_labels` (optional position,
+	// show_stacked_total); every other series' shape is assignable to it.
+	export type SeriesUserProps = Omit<UserComponentProps<typeof schema>, 'data_labels'> & {
+		data_labels: SeriesDataLabels;
+	};
 	export type SeriesInternalProps = {
 		type: 'bar' | 'line' | 'scatter';
 		/** Display name for component console (defaults to type if not provided) */

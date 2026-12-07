@@ -12,6 +12,7 @@
 		type SeriesColorValue
 	} from './series-marker';
 	import { getLocaleContext } from '../../../locale/locale.context.svelte';
+	import { isStackTotalSeries } from '../series_charts/combo_chart/stack-total';
 	const { t } = getLocaleContext();
 
 	type ChartDataPoint = {
@@ -25,12 +26,15 @@
 		chartInstance,
 		legendMode = 'series',
 		interactive = true,
-		customLegendData
+		customLegendData,
+		onHiddenSeriesChange
 	} = $props<{
 		chartInstance?: ECharts;
 		legendMode?: 'series' | 'datapoints' | 'custom';
 		interactive?: boolean;
 		customLegendData?: Array<{ name: string; color: string }>;
+		/** Called with the hidden series names just before the chart re-renders. */
+		onHiddenSeriesChange?: (hidden: ReadonlySet<string>) => void;
 	}>();
 
 	let series = $state<
@@ -153,7 +157,9 @@
 							typeof s === 'object' &&
 							s !== null &&
 							'name' in s &&
-							typeof (s as Record<string, unknown>).name === 'string'
+							typeof (s as Record<string, unknown>).name === 'string' &&
+							// Stack-total helper series are not user series.
+							!isStackTotalSeries(s)
 					)
 					.map((s: SeriesType, index: number) => {
 						const seriesType = s.type || 'line';
@@ -208,6 +214,9 @@
 				}
 			}
 		}
+
+		// Before setOption: the re-render it triggers reads the hidden set.
+		onHiddenSeriesChange?.(new Set(selectedSeries));
 
 		// Update the chart - use the same selection logic for all chart types
 		chartInstance.setOption({
