@@ -9,6 +9,7 @@ import {
 	defaultStringLiteralEscapesBackslash,
 	type DialectFunctionTypeRule,
 	type SqlDialect,
+	type TimestampKind,
 	NO_CONDITIONAL_AGGREGATES
 } from './common';
 
@@ -61,6 +62,23 @@ export class SnowflakeDialect implements SqlDialect {
 
 	dateLiteral(isoDate: string): string {
 		return `TO_DATE('${isoDate}')`;
+	}
+
+	// The SDK returns LTZ as an instant and TZ shifted to its stored offset (see normalize-date-rows).
+	timestampKind(type: string): TimestampKind | undefined {
+		const t = type.toUpperCase();
+		if (t === 'TIMESTAMP_LTZ') return 'utc';
+		if (t === 'TIMESTAMP_TZ') return 'wall';
+		return undefined;
+	}
+
+	// LTZ rather than TZ so DATEADD on it steps in the session time zone, as DATE_TRUNC buckets do.
+	utcTimestampLiteral(wallClock: string): string {
+		return `'${wallClock} +00:00'::TIMESTAMP_LTZ`;
+	}
+
+	wallClockExpr(expr: string): string {
+		return `CAST(${expr} AS TIMESTAMP_NTZ)`;
 	}
 
 	castToString(column: string): string {

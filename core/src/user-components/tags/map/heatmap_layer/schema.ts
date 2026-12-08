@@ -1,6 +1,7 @@
 import type { UserComponentSchema } from '../../../types';
 import { ZodAttribute } from '../../../common/zod-attribute';
 import { z } from 'zod';
+import { CROSS_FILTER_ATTRIBUTE } from '../../../../cross-filter/cross-filter-attribute';
 import {
 	and,
 	validateEmptyAttributes,
@@ -29,6 +30,7 @@ const attributes = {
 		suggestionType: 'filter',
 		affectsQuery: true
 	},
+	...CROSS_FILTER_ATTRIBUTE,
 	lat: {
 		type: String,
 		required: true,

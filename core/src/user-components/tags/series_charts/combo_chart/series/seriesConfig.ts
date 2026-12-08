@@ -9,6 +9,7 @@ import {
 	extractTooltipExtras,
 	type ProcessedTooltipField
 } from '../../../../common/tooltip-fields';
+import { markPlaceholderRows, setSeriesSourceRows } from './series-source-rows';
 
 type ChartSeriesOption = ScatterSeriesOption | LineSeriesOption | BarSeriesOption;
 
@@ -222,6 +223,8 @@ export function generateSeriesConfig(options: SeriesConfigOptions): ChartSeriesO
 			};
 		}
 
+		markPlaceholderRows(processedData, sourceRows);
+		setSeriesSourceRows(seriesConfig, processedData);
 		return [seriesConfig as ChartSeriesOption];
 	}
 
@@ -312,6 +315,8 @@ export function generateSeriesConfig(options: SeriesConfigOptions): ChartSeriesO
 			};
 		}
 
+		markPlaceholderRows(seriesRows, sourceRows);
+		setSeriesSourceRows(seriesConfig, seriesRows);
 		return seriesConfig as ChartSeriesOption;
 	});
 

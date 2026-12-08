@@ -4,6 +4,7 @@ import { getProjectSettingsContext } from '../../../project-settings.context';
 import { getDefaultConnection } from '../../../connection';
 import { getContext, setContext, untrack } from 'svelte';
 import { getLocaleContext } from '../../../locale/locale.context.svelte';
+import { RepeatFilter } from './RepeatFilter.svelte';
 
 const REPEAT_CONTEXT_KEY = Symbol('REPEAT_CONTEXT');
 
@@ -32,3 +33,20 @@ export const getOrCreateRepeatContext = (): RepeatContext => {
 };
 
 export const getRepeatContext = (): RepeatContext | undefined => getContext(REPEAT_CONTEXT_KEY);
+
+/** `id=value` pairs of the enclosing repeat items, so repeated components get distinct keys; undefined outside a repeat. */
+export function repeatScopeKey(
+	filterContexts: readonly (Filters | undefined)[]
+): string | undefined {
+	const parts: string[] = [];
+	for (const context of filterContexts) {
+		if (!context) continue;
+		for (const id of context.filterIds) {
+			const filter = context.get(id);
+			if (filter instanceof RepeatFilter && filter.value !== undefined) {
+				parts.push(`${id}=${String(filter.value)}`);
+			}
+		}
+	}
+	return parts.length > 0 ? parts.join(',') : undefined;
+}

@@ -34,6 +34,10 @@
 		renderTooltipExtras
 	} from '../../common/tooltip-fields';
 	import { getMetricsCatalogContext } from '../../../metrics/metrics-catalog';
+	import {
+		createCrossFilterBinding,
+		withCrossFilterProps
+	} from '../../../cross-filter/cross-filter-binding.svelte';
 
 	const localeContext = getLocaleContext();
 	const formatValue = $derived(localeContext.formatValue);
@@ -124,9 +128,19 @@
 	const seriesColumn = $derived(seriesProcessed?.alias ?? null);
 	const valueColumn = $derived(valueProcessed.alias);
 
+	const crossFilter = createCrossFilterBinding({
+		enabled: () => props.cross_filter,
+		data: () => sqlInputs.tableName,
+		connection: () => connection
+	});
+
 	const keepStable = stableQueries<SQLQueryConfig>();
 	const queries = $derived(
-		keepStable(hasValidationErrors ? [] : polarChartSql.queries(props, env, undefined))
+		keepStable(
+			hasValidationErrors
+				? []
+				: polarChartSql.queries(withCrossFilterProps(props, crossFilter), env, undefined)
+		)
 	);
 	const queryConfig = $derived(queries.find((q) => q.role === 'data')?.config);
 	const autoRefreshCtx = getAutoRefreshContext();

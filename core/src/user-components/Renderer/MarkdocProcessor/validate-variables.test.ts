@@ -399,3 +399,18 @@ describe('$translations.foo.sql — dialect-aware SQL-safe accessor (EVI-3152)',
 		});
 	});
 });
+
+describe('reserved cross_filter ids', () => {
+	test('an input cannot take the cross-filter id or a group id', () => {
+		const ids = (md: string) => process(md).validationErrors.map((e) => e.error.id);
+		expect(ids('{% dropdown id="cross_filter" data="orders" value_column="state" /%}')).toContain(
+			'reserved-filter-id'
+		);
+		expect(
+			ids('{% dropdown id="cross_filter:sales" data="orders" value_column="state" /%}')
+		).toContain('reserved-filter-id');
+		expect(ids('{% dropdown id="state" data="orders" value_column="state" /%}')).not.toContain(
+			'reserved-filter-id'
+		);
+	});
+});

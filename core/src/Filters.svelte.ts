@@ -8,6 +8,7 @@ import type {
 	SerializedFilter
 } from './Filter.svelte';
 import { ExternalFilter } from './ExternalFilter.svelte';
+import { isReservedCrossFilterId } from './cross-filter/CrossFilter.svelte';
 import { useId } from 'bits-ui';
 import { logger } from './shims/logger';
 
@@ -46,6 +47,11 @@ export class Filters {
 		return Array.from(this.#filters.entries())
 			.filter(([_, filter]) => !filter.queryOnly)
 			.map(([id, _]) => id);
+	}
+
+	/** Whether `cross_filter` frontmatter and attributes may register a cross-filter group here. */
+	get allowsCrossFilter(): boolean {
+		return this.deps.crossFilter !== false;
 	}
 
 	constructor(
@@ -97,8 +103,12 @@ export class Filters {
 		value: unknown,
 		column?: string,
 		opts?: { static?: boolean }
-	): Filter {
+	): Filter | undefined {
 		const existing = this.#filters.get(id);
+		if (!existing && isReservedCrossFilterId(id)) {
+			logger.warn({ id }, `Filter id "${id}" is reserved for cross-filtering; not created.`);
+			return undefined;
+		}
 		if (existing) {
 			const isUnseededStatic =
 				!opts?.static &&
@@ -181,6 +191,7 @@ export class Filters {
 	): [filterId: string, Filter][] {
 		return Object.entries(serialized)
 			.map<[string, Filter] | undefined>(([id, serializedFilter]) => {
+				if (deps.crossFilter === false && isReservedCrossFilterId(id)) return;
 				const FilterClass = getFilterClassByUserComponentName(
 					serializedFilter.init.userComponentName
 				);

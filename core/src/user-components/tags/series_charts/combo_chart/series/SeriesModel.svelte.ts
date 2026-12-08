@@ -2,6 +2,7 @@ import type { SeriesOption } from 'echarts';
 import merge from 'lodash/merge';
 import type { SeriesProps } from './Series.svelte';
 import { generateSeriesConfig, type SeriesConfigOptions } from './seriesConfig';
+import { getSeriesSourceRows, setSeriesSourceRows } from './series-source-rows';
 import {
 	transformToPercentageStack,
 	getOriginalValue,
@@ -31,6 +32,7 @@ import { componentSqlEnv } from '../../../../component-sql';
 import type { MetricsCatalog } from '../../../../../metrics/metrics-catalog';
 import type { SqlDialect } from '../../../../../sql-dialect';
 import type { QueryDependencies } from '../../../../../Query.svelte';
+import { type CrossFilterBinding } from '../../../../../cross-filter/cross-filter-binding.svelte';
 
 export class SeriesModel {
 	readonly props: SeriesProps;
@@ -59,6 +61,9 @@ export class SeriesModel {
 	 * children each run against their own base.
 	 */
 	readonly metricCompiled: ResolvedMetric | undefined;
+
+	/** The chart's cross-filter, resolved against this series' metric base (used in metric mode only). */
+	readonly crossFilter: CrossFilterBinding | undefined;
 
 	/**
 	 * Processed tooltip fields ready to consume in the chart formatter. Kept
@@ -102,9 +107,11 @@ export class SeriesModel {
 		filterContexts: QueryDependencies['filterContexts'],
 		inlineQueries: QueryDependencies['inlineQueries'],
 		// This series' query, from the chart's comboChartSql.queries (see ComboChart).
-		queryConfigGetter: () => SQLQueryConfig | undefined
+		queryConfigGetter: () => SQLQueryConfig | undefined,
+		chartCrossFilter?: CrossFilterBinding
 	) {
 		this.props = $derived(this.propsGetter());
+		this.crossFilter = chartCrossFilter?.consumerOn(() => this.metricCompiled?.base);
 
 		// Shared context is reactive - re-derives when parent's sharedQueryContext changes
 		// This ensures query rebuilds when filters, date_range, where, etc. change
@@ -418,7 +425,7 @@ export class SeriesModel {
 			const cTooltip = (c as { tooltip?: Record<string, unknown> }).tooltip ?? {};
 			const cLabelLayout = (c as { labelLayout?: Record<string, unknown> }).labelLayout ?? {};
 
-			return merge({}, c, <SeriesOption>{
+			const merged = merge({}, c, <SeriesOption>{
 				name,
 				yAxisIndex: this.props.axis === 'y2' ? 1 : 0,
 				z: options.zIndex,
@@ -441,6 +448,10 @@ export class SeriesModel {
 					valueFormatter: cTooltip.valueFormatter ?? tooltipValueFormatter
 				}
 			});
+			const sourceRows =
+				getSeriesSourceRows(c) ?? getSeriesSourceRows(baseSeriesConfig[seriesIndex]);
+			if (sourceRows) setSeriesSourceRows(merged, sourceRows);
+			return merged;
 		});
 	};
 

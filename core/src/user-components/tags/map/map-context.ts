@@ -6,19 +6,29 @@ import type { PointLayerProps } from './point_layer/PointLayer.svelte';
 import type { PointLayerModel } from './point_layer/PointLayerModel.svelte';
 import type { HeatmapLayerProps } from './heatmap_layer/HeatmapLayer.svelte';
 import type { HeatmapLayerModel } from './heatmap_layer/HeatmapLayerModel.svelte';
+import type { CrossFilterBinding } from '../../../cross-filter/cross-filter-binding.svelte';
 
 const MAP_CONTEXT_KEY = Symbol('MAP_CONTEXT');
 
 export type MapContext = {
-	addAreaLayer: (propsGetter: () => AreaLayerProps) => {
+	addAreaLayer: (
+		propsGetter: () => AreaLayerProps,
+		crossFilter?: CrossFilterBinding
+	) => {
 		areaLayer: AreaLayerModel;
 		removeAreaLayer: () => void;
 	};
-	addPointLayer: (propsGetter: () => PointLayerProps) => {
+	addPointLayer: (
+		propsGetter: () => PointLayerProps,
+		crossFilter?: CrossFilterBinding
+	) => {
 		pointLayer: PointLayerModel;
 		removePointLayer: () => void;
 	};
-	addHeatmapLayer: (propsGetter: () => HeatmapLayerProps) => {
+	addHeatmapLayer: (
+		propsGetter: () => HeatmapLayerProps,
+		crossFilter?: CrossFilterBinding
+	) => {
 		heatmapLayer: HeatmapLayerModel;
 		removeHeatmapLayer: () => void;
 	};

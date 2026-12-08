@@ -135,9 +135,13 @@
 	const { t } = localeContext;
 	const getLanguage = () => localeContext.language;
 
+	// One visual: a plain click on any layer replaces the selections the map's other layers made.
+	const selectableLayerBindings = () =>
+		[...areaLayers, ...pointLayers].map((layer) => layer.crossFilter);
+
 	// Set up map context
 	setMapContext({
-		addAreaLayer: (propsGetter) => {
+		addAreaLayer: (propsGetter, crossFilter) => {
 			const definitionIndex = layerDefinitionCounter++;
 			const areaLayer = new AreaLayerModel(
 				propsGetter,
@@ -150,7 +154,9 @@
 				},
 				() => pointLayers.map((l) => l.layerId),
 				definitionIndex,
-				getLanguage
+				getLanguage,
+				crossFilter,
+				selectableLayerBindings
 			);
 			areaLayers.push(areaLayer);
 
@@ -168,7 +174,7 @@
 			return { areaLayer, removeAreaLayer };
 		},
 		getPointLayerIds: () => pointLayers.map((l) => l.layerId),
-		addPointLayer: (propsGetter) => {
+		addPointLayer: (propsGetter, crossFilter) => {
 			const definitionIndex = layerDefinitionCounter++;
 			const pointLayer = new PointLayerModel(
 				propsGetter,
@@ -180,7 +186,9 @@
 					defaultRefreshInterval: () => autoRefreshCtx?.intervalSeconds ?? 0
 				},
 				definitionIndex,
-				getLanguage
+				getLanguage,
+				crossFilter,
+				selectableLayerBindings
 			);
 			pointLayers.push(pointLayer);
 
@@ -197,7 +205,7 @@
 
 			return { pointLayer, removePointLayer };
 		},
-		addHeatmapLayer: (propsGetter) => {
+		addHeatmapLayer: (propsGetter, crossFilter) => {
 			const definitionIndex = layerDefinitionCounter++;
 			const heatmapLayer = new HeatmapLayerModel(
 				propsGetter,
@@ -208,7 +216,8 @@
 					projectSettings: getProjectSettingsContext(),
 					defaultRefreshInterval: () => autoRefreshCtx?.intervalSeconds ?? 0
 				},
-				definitionIndex
+				definitionIndex,
+				crossFilter
 			);
 			heatmapLayers.push(heatmapLayer);
 

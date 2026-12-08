@@ -1,5 +1,6 @@
 import type { PointLayerProps } from './PointLayer.svelte';
 import type * as maplibregl from 'maplibre-gl';
+import { mode } from 'mode-watcher';
 import {
 	loadMapGL,
 	getLabelInsertionId,
@@ -28,6 +29,18 @@ import {
 	formatFieldLabel,
 	type TooltipField
 } from '../tooltip-utils';
+import {
+	isMultiSelectEvent,
+	withCrossFilterProps,
+	type CrossFilterBinding,
+	type CrossFilterSourceColumn
+} from '../../../../cross-filter/cross-filter-binding.svelte';
+
+const POINT_OPACITY = 0.8;
+const ICON_OPACITY = 0.9;
+const UNSELECTED_POINT_OPACITY = 0.2;
+// Faded points need more opacity to stay visible on the dark basemap.
+const UNSELECTED_POINT_OPACITY_DARK = 0.4;
 
 type Expression = maplibregl.ExpressionSpecification;
 type ColorExpression = Expression | string;
@@ -52,6 +65,8 @@ type FeatureProperties = {
 const CLUSTER_MAX_ZOOM = 14;
 const CLUSTER_RADIUS = 50;
 
+const LAYER_ID_PREFIX = 'point-layer-';
+
 export class PointLayerModel {
 	private propsGetter: () => PointLayerProps;
 	public layerId: string;
@@ -66,6 +81,13 @@ export class PointLayerModel {
 	private clusterClickHandler: ((e: maplibregl.MapLayerMouseEvent) => void) | null = null;
 	private clusterEnterHandler: (() => void) | null = null;
 	private clusterLeaveHandler: (() => void) | null = null;
+	private clickHandler: ((e: maplibregl.MapLayerMouseEvent) => void) | null = null;
+	private blankClickHandler: ((e: maplibregl.MapMouseEvent) => void) | null = null;
+	readonly crossFilter: CrossFilterBinding | undefined;
+	/** Rows behind the current features; feature id === row index. */
+	private renderedRows: readonly Record<string, unknown>[] = [];
+	private selectedFeatureIds = new Set<number>();
+	private fading = false;
 	private hoveredFeatureId: string | number | null = null;
 	private colorValueColumn: string | null = null;
 	private colorMode: 'numeric' | 'categorical' | null = null;
@@ -80,11 +102,14 @@ export class PointLayerModel {
 		propsGetter: () => PointLayerProps,
 		options: ConstructorParameters<typeof Query>[1],
 		definitionIndex: number = 0,
-		getLanguage: () => string | null = () => null
+		getLanguage: () => string | null = () => null,
+		crossFilter?: CrossFilterBinding,
+		private readonly mapLayerBindings: () => readonly (CrossFilterBinding | undefined)[] = () => []
 	) {
 		this.propsGetter = propsGetter;
 		this.getLanguage = getLanguage;
-		this.layerId = `point-layer-${Math.random().toString(36).substr(2, 9)}`;
+		this.crossFilter = crossFilter;
+		this.layerId = `${LAYER_ID_PREFIX}${Math.random().toString(36).substr(2, 9)}`;
 		this.sourceId = `point-source-${Math.random().toString(36).substr(2, 9)}`;
 		this.clusterLayerId = `${this.layerId}-clusters`;
 		this.clusterCountLayerId = `${this.layerId}-cluster-count`;
@@ -107,9 +132,83 @@ export class PointLayerModel {
 		return this.props.cluster === true;
 	}
 
+	/** The dimension a click selects on: `point_title`, the column that names a point. */
+	get crossFilterColumns(): CrossFilterSourceColumn[] {
+		const title = this.props.point_title;
+		if (!title) return [];
+		const processed = processColumnExpression({ value: title }, this.dialect);
+		return [{ alias: processed.alias, sql: processed.sqlWithoutAlias }];
+	}
+
+	/** Fade points outside this layer's own cross-filter selection. */
+	applySelection(map: maplibregl.Map): void {
+		const layer = map.getLayer(this.layerId);
+		if (!this.isAddedToMap || !layer) return;
+		const binding = this.crossFilter;
+		const fade = binding?.hasPeerSelection === true;
+		const next = new Set<number>();
+		if (fade && binding) {
+			this.renderedRows.forEach((row, idx) => {
+				if (binding.isSelected(row)) next.add(idx);
+			});
+		}
+		if (!fade && !this.fading) return;
+		for (const id of this.selectedFeatureIds) {
+			if (!next.has(id)) map.setFeatureState({ source: this.sourceId, id }, { selected: false });
+		}
+		for (const id of next) {
+			map.setFeatureState({ source: this.sourceId, id }, { selected: true });
+		}
+		this.selectedFeatureIds = next;
+		this.fading = fade;
+
+		const isCircle = layer.type === 'circle';
+		map.setPaintProperty(
+			this.layerId,
+			isCircle ? 'circle-opacity' : 'icon-opacity',
+			fade
+				? [
+						'case',
+						['boolean', ['feature-state', 'selected'], false],
+						1,
+						mode.current === 'dark' ? UNSELECTED_POINT_OPACITY_DARK : UNSELECTED_POINT_OPACITY
+					]
+				: isCircle
+					? POINT_OPACITY
+					: ICON_OPACITY
+		);
+	}
+
+	private addClickSelection(map: maplibregl.Map, pointTitleColumn: string): void {
+		this.clickHandler = (e: maplibregl.MapLayerMouseEvent) => {
+			const feature = e.features?.[0];
+			if (!feature || feature.properties?.point_count !== undefined) return;
+			const row = this.renderedRows[Number(feature.id)];
+			if (!row) return;
+			this.crossFilter?.toggle(
+				{ [pointTitleColumn]: row[pointTitleColumn] },
+				{ multi: isMultiSelectEvent(e.originalEvent), siblings: this.mapLayerBindings }
+			);
+		};
+		map.on('click', this.layerId, this.clickHandler);
+		// Clicking away from every point (and cluster) clears this layer's selection.
+		// Another point layer's point or a data-backed area (`__matched`) owns its click.
+		this.blankClickHandler = (e: maplibregl.MapMouseEvent) => {
+			if (!this.crossFilter?.hasPeerSelection) return;
+			const layers = [this.layerId, this.clusterLayerId].filter((id) => map.getLayer(id));
+			if (layers.length === 0) return;
+			const hit = map
+				.queryRenderedFeatures(e.point)
+				.some((f) => f.layer.id.startsWith(LAYER_ID_PREFIX) || f.properties?.__matched);
+			if (!hit) this.crossFilter.clear();
+		};
+		map.on('click', this.blankClickHandler);
+	}
+
 	private get queryConfig() {
-		return pointLayerSql.queries(this.props, this.sqlEnv, undefined).find((q) => q.role === 'data')
-			?.config;
+		return pointLayerSql
+			.queries(withCrossFilterProps(this.props, this.crossFilter), this.sqlEnv, undefined)
+			.find((q) => q.role === 'data')?.config;
 	}
 
 	/** point_layer resolves no variables (see pointLayerSql), so no processor. */
@@ -598,8 +697,16 @@ export class PointLayerModel {
 			);
 		}
 
+		this.renderedRows = data as readonly Record<string, unknown>[];
+		if (this.crossFilter?.canSelect && pointTitleColumn && !this.clickHandler) {
+			this.addClickSelection(map, pointTitleColumn);
+		}
+
 		// Mark as added for legend visibility
 		this.isAddedToMap = true;
+		this.selectedFeatureIds = new Set();
+		this.fading = false;
+		this.applySelection(map);
 	}
 
 	private createShapeSVG(shape: string, color: string, theme: 'light' | 'dark'): string {
@@ -1185,6 +1292,16 @@ export class PointLayerModel {
 			map.off('mouseleave', this.layerId, this.mouseLeaveHandler);
 			this.mouseLeaveHandler = null;
 		}
+		if (this.clickHandler) {
+			map.off('click', this.layerId, this.clickHandler);
+			this.clickHandler = null;
+		}
+		if (this.blankClickHandler) {
+			map.off('click', this.blankClickHandler);
+			this.blankClickHandler = null;
+		}
+		this.selectedFeatureIds = new Set();
+		this.fading = false;
 		if (this.clusterClickHandler) {
 			map.off('click', this.clusterLayerId, this.clusterClickHandler);
 			this.clusterClickHandler = null;

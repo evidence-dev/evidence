@@ -2,6 +2,7 @@ import type { UserComponentSchema } from '../../types';
 import type { Validator } from '../../validators/types';
 import { DATE_RANGE_ATTRIBUTE, DATE_GRAIN_ATTRIBUTE } from '../../common/date-options';
 import { SQL_OPTIONS, REFRESH_INTERVAL_ATTRIBUTE } from '../../common/sql-options';
+import { CROSS_FILTER_ATTRIBUTE } from '../../../cross-filter/cross-filter-attribute';
 import {
 	and,
 	filtersExist,
@@ -165,6 +166,7 @@ const attributes = {
 		suggestionType: 'filter',
 		affectsQuery: true
 	},
+	...CROSS_FILTER_ATTRIBUTE,
 	...DATE_RANGE_ATTRIBUTE,
 	...DATE_GRAIN_ATTRIBUTE,
 	x: {

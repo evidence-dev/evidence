@@ -40,6 +40,10 @@
 	import { colorPalettes as defaultColorPalettes } from '../echarts/echarts-themes';
 	import { mode } from 'mode-watcher';
 	import {
+		createCrossFilterBinding,
+		withCrossFilterProps
+	} from '../../../cross-filter/cross-filter-binding.svelte';
+	import {
 		extractTooltipExtras,
 		escapeHtml,
 		renderTooltipExtras
@@ -149,9 +153,19 @@
 
 	const hasVolume = $derived(Boolean(volumeCol && volumeColumn));
 
+	const crossFilter = createCrossFilterBinding({
+		enabled: () => props.cross_filter,
+		data: () => sqlInputs.tableName,
+		connection: () => connection
+	});
+
 	const keepStable = stableQueries<SQLQueryConfig>();
 	const queries = $derived(
-		keepStable(hasValidationErrors ? [] : candlestickSql.queries(props, env, undefined))
+		keepStable(
+			hasValidationErrors
+				? []
+				: candlestickSql.queries(withCrossFilterProps(props, crossFilter), env, undefined)
+		)
 	);
 	const queryConfig = $derived(queries.find((q) => q.role === 'data')?.config);
 
@@ -547,7 +561,8 @@
 	{/if}
 
 	<button
-		class="relative z-0 flex min-h-0 flex-1 cursor-default flex-col justify-end"
+		class="relative z-0 flex min-h-0 flex-1 cursor-default flex-col justify-end outline-none"
+		tabindex="-1"
 		onmousedown={zoom ? handlePointerDown : undefined}
 		onmouseup={zoom ? handlePointerUp : undefined}
 		ontouchstart={zoom ? handlePointerDown : undefined}

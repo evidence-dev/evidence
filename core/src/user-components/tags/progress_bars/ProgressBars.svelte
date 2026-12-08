@@ -2,6 +2,7 @@
 	import type { UserComponentProps } from '../../types';
 	import { schema } from './schema';
 	import { getComponentWrapperContext } from '../../common/component-wrapper-context';
+	import { releaseOnUnmount } from '../../../cross-filter/cross-filter-binding.svelte';
 	import { getLocaleContext } from '../../../locale/locale.context.svelte';
 	import { getQueryInfoContext } from '../../../query-info-context.svelte';
 	import { setupRenderReadiness } from '../../../readiness.svelte';
@@ -18,11 +19,13 @@
 	type Props = UserComponentProps<typeof schema>;
 	const _props: Props = $props();
 
-	const { getComponentId, setError } = getComponentWrapperContext();
+	const { getComponentId, setError, setCrossFilter } = getComponentWrapperContext();
 	const componentId = $derived(getComponentId());
 	const queryInfoContext = getQueryInfoContext();
 
 	const model = getModelContext({ expected: ProgressBarsModel });
+	setCrossFilter?.(model.crossFilter);
+	releaseOnUnmount(model.crossFilter);
 	const query = $derived(model.query);
 	const loading = $derived(query.loading);
 	const rows = $derived(query.result?.rows ?? []);

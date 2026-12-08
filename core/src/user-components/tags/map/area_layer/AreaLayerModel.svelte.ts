@@ -2,6 +2,7 @@ import type { AreaLayerProps } from './AreaLayer.svelte';
 import type * as maplibregl from 'maplibre-gl';
 import { loadMapGL, getLabelInsertionId, getBoldFontStack } from '../map-gl';
 import chroma from 'chroma-js';
+import { mode } from 'mode-watcher';
 import { Query } from '../../../../Query.svelte';
 import { processColumnExpression } from '../../../common/sql-expression-utils';
 import { componentSqlEnv, type ComponentSqlEnv } from '../../../component-sql';
@@ -20,8 +21,20 @@ import {
 	type TooltipField
 } from '../tooltip-utils';
 import { enrichFeaturesWithStateInfo, STATE_NAME_TO_ABBREV } from './state-fips';
+import {
+	isMultiSelectEvent,
+	withCrossFilterProps,
+	type CrossFilterBinding,
+	type CrossFilterSourceColumn
+} from '../../../../cross-filter/cross-filter-binding.svelte';
 import { getLabelPoint } from './label-points';
 import { formatValue } from '../../../formatValue';
+
+const FILL_OPACITY = 0.7;
+const SELECTED_FILL_OPACITY = 0.9;
+const UNSELECTED_FILL_OPACITY = 0.2;
+// Faded areas need more opacity to stay visible on the dark basemap.
+const UNSELECTED_FILL_OPACITY_DARK = 0.4;
 
 export class AreaLayerModel {
 	private propsGetter: () => AreaLayerProps;
@@ -33,6 +46,8 @@ export class AreaLayerModel {
 	private popup: maplibregl.Popup | null = null;
 	private mouseMoveHandler: ((e: maplibregl.MapLayerMouseEvent) => void) | null = null;
 	private mouseLeaveHandler: (() => void) | null = null;
+	private clickHandler: ((e: maplibregl.MapLayerMouseEvent) => void) | null = null;
+	private blankClickHandler: ((e: maplibregl.MapMouseEvent) => void) | null = null;
 	private hoveredFeatureId: string | number | undefined = undefined;
 	private getPointLayerIds: () => string[] = () => [];
 	// Definition order index for consistent layer ordering regardless of load timing
@@ -41,13 +56,20 @@ export class AreaLayerModel {
 	private dialect: SqlDialect;
 	private metricsCatalog: MetricsCatalog | undefined;
 	private getLanguage: () => string | null;
+	readonly crossFilter: CrossFilterBinding | undefined;
+	/** Feature id (matched key) → the row's raw `area_id` value, for building selection tuples. */
+	private areaIdByGeoId = new Map<string, unknown>();
+	private selectedGeoIds = new Set<string>();
+	private fading = false;
 
 	constructor(
 		propsGetter: () => AreaLayerProps,
 		options: ConstructorParameters<typeof Query>[1],
 		getPointLayerIds?: () => string[],
 		definitionIndex: number = 0,
-		getLanguage: () => string | null = () => null
+		getLanguage: () => string | null = () => null,
+		crossFilter?: CrossFilterBinding,
+		private readonly mapLayerBindings: () => readonly (CrossFilterBinding | undefined)[] = () => []
 	) {
 		this.propsGetter = propsGetter;
 		this.getLanguage = getLanguage;
@@ -60,6 +82,7 @@ export class AreaLayerModel {
 		this.queryDeps = options;
 		this.dialect = options.connection.dialect;
 		this.metricsCatalog = options.metricsCatalog;
+		this.crossFilter = crossFilter;
 
 		// Store getPointLayerIds function for tooltip priority
 		if (getPointLayerIds) {
@@ -75,8 +98,9 @@ export class AreaLayerModel {
 	}
 
 	private get queryConfig() {
-		return areaLayerSql.queries(this.props, this.sqlEnv, undefined).find((q) => q.role === 'data')
-			?.config;
+		return areaLayerSql
+			.queries(withCrossFilterProps(this.props, this.crossFilter), this.sqlEnv, undefined)
+			.find((q) => q.role === 'data')?.config;
 	}
 
 	/**
@@ -102,6 +126,65 @@ export class AreaLayerModel {
 
 	get loading() {
 		return this.query.loading;
+	}
+
+	/** The dimension a click selects on: the layer's `area_id` column. */
+	get crossFilterColumns(): CrossFilterSourceColumn[] {
+		const areaId = this.props.area_id;
+		if (!areaId) return [];
+		const processed = processColumnExpression({ value: areaId }, this.dialect);
+		return [{ alias: processed.alias, sql: processed.sqlWithoutAlias }];
+	}
+
+	private areaIdAlias(): string {
+		return processColumnExpression({ value: this.props.area_id }, this.dialect).alias;
+	}
+
+	/**
+	 * Reflect this layer's own cross-filter selection on the map: selected areas
+	 * saturate, the rest fade. Call whenever the selection or the layer changes.
+	 */
+	applySelection(map: maplibregl.Map): void {
+		if (!this.isAddedToMap || !map.getLayer(this.layerId)) return;
+		const binding = this.crossFilter;
+		const alias = this.areaIdAlias();
+		const fade = binding?.hasPeerSelection === true;
+		const next = new Set<string>();
+		if (fade && binding) {
+			for (const [geoId, areaId] of this.areaIdByGeoId) {
+				if (binding.isSelected({ [alias]: areaId })) next.add(geoId);
+			}
+		}
+		if (!fade && !this.fading) return;
+
+		for (const geoId of this.selectedGeoIds) {
+			if (!next.has(geoId)) {
+				map.setFeatureState({ source: this.sourceId, id: geoId }, { selected: false });
+			}
+		}
+		for (const geoId of next) {
+			map.setFeatureState({ source: this.sourceId, id: geoId }, { selected: true });
+		}
+		this.selectedGeoIds = next;
+		this.fading = fade;
+
+		map.setPaintProperty(
+			this.layerId,
+			'fill-opacity',
+			fade
+				? [
+						'case',
+						['boolean', ['feature-state', 'selected'], false],
+						SELECTED_FILL_OPACITY,
+						[
+							'case',
+							['get', '__matched'],
+							mode.current === 'dark' ? UNSELECTED_FILL_OPACITY_DARK : UNSELECTED_FILL_OPACITY,
+							FILL_OPACITY
+						]
+					]
+				: FILL_OPACITY
+		);
 	}
 
 	private cachedBounds: maplibregl.LngLatBounds | null = null;
@@ -240,10 +323,12 @@ export class AreaLayerModel {
 
 		// Create a map of area_id -> value from query data (case-insensitive)
 		const dataMap = new Map<string, number>();
+		this.areaIdByGeoId = new Map();
 		data.forEach((row) => {
 			const areaId = String(row[areaIdColumn]).toLowerCase(); // Case-insensitive
 			const value = Number(row[valueColumn]) || 0;
 			dataMap.set(areaId, value);
+			this.areaIdByGeoId.set(areaId, row[areaIdColumn]);
 		});
 
 		logger.debug({ dataMap: Object.fromEntries(dataMap) }, '[AreaLayer] Data map');
@@ -431,20 +516,28 @@ export class AreaLayerModel {
 			paint: {
 				'line-color': [
 					'case',
-					['boolean', ['feature-state', 'hover'], false],
-					// Hover state colors - use border color but brighter
+					[
+						'any',
+						['boolean', ['feature-state', 'hover'], false],
+						['boolean', ['feature-state', 'selected'], false]
+					],
+					// Hover/selected state colors - use border color but brighter
 					theme === 'dark' ? '#ffffff' : '#000000',
 					// Default: use calculated border color (darkened version of fill)
 					['coalesce', ['get', '__borderColor'], unmatchedBorderColor]
 				],
 				'line-opacity': [
 					'case',
+					['boolean', ['feature-state', 'selected'], false],
+					0.9,
 					['boolean', ['feature-state', 'hover'], false],
-					0.8, // Higher opacity on hover
+					0.8,
 					['case', ['get', '__matched'], 0.6, 0.1]
 				],
 				'line-width': [
 					'case',
+					['boolean', ['feature-state', 'selected'], false],
+					2,
 					['boolean', ['feature-state', 'hover'], false],
 					1.5, // Thicker on hover
 					1
@@ -476,8 +569,47 @@ export class AreaLayerModel {
 			this.addTooltips(map, valueColumn, geojsonIdConfig);
 		}
 
+		if (this.crossFilter?.canSelect) {
+			this.addClickSelection(map, areaIdColumn);
+		}
+
 		// Mark as added for legend visibility
 		this.isAddedToMap = true;
+		// A selection restored from the URL must show on a freshly (re)added layer.
+		this.selectedGeoIds = new Set();
+		this.fading = false;
+		this.applySelection(map);
+	}
+
+	private addClickSelection(map: maplibregl.Map, areaIdColumn: string): void {
+		this.clickHandler = (e: maplibregl.MapLayerMouseEvent) => {
+			const feature = e.features?.[0];
+			const geoId = feature?.properties?.__geoId;
+			if (!feature?.properties?.__matched || typeof geoId !== 'string') return;
+			if (!this.areaIdByGeoId.has(geoId)) return;
+			// A point layer stacked on top owns the click.
+			const pointLayerIds = this.getPointLayerIds();
+			if (
+				pointLayerIds.length > 0 &&
+				map.queryRenderedFeatures(e.point, { layers: pointLayerIds }).length > 0
+			)
+				return;
+			this.crossFilter?.toggle(
+				{ [areaIdColumn]: this.areaIdByGeoId.get(geoId) },
+				{ multi: isMultiSelectEvent(e.originalEvent), siblings: this.mapLayerBindings }
+			);
+		};
+		map.on('click', this.layerId, this.clickHandler);
+		// Clicking water or an area with no data clears this layer's selection (Power BI / Tableau).
+		this.blankClickHandler = (e: maplibregl.MapMouseEvent) => {
+			if (!this.crossFilter?.hasPeerSelection || !map.getLayer(this.layerId)) return;
+			const layers = [this.layerId, ...this.getPointLayerIds().filter((id) => map.getLayer(id))];
+			const hit = map
+				.queryRenderedFeatures(e.point, { layers })
+				.some((f) => f.layer.id !== this.layerId || f.properties?.__matched);
+			if (!hit) this.crossFilter.clear();
+		};
+		map.on('click', this.blankClickHandler);
 	}
 
 	// Own point source, so MultiPolygons (islands, peninsulas) get one label, not one per part
@@ -720,6 +852,16 @@ export class AreaLayerModel {
 			map.off('mouseleave', this.layerId, this.mouseLeaveHandler);
 			this.mouseLeaveHandler = null;
 		}
+		if (this.clickHandler) {
+			map.off('click', this.layerId, this.clickHandler);
+			this.clickHandler = null;
+		}
+		if (this.blankClickHandler) {
+			map.off('click', this.blankClickHandler);
+			this.blankClickHandler = null;
+		}
+		this.selectedGeoIds = new Set();
+		this.fading = false;
 
 		// Remove popup
 		this.popup?.remove();

@@ -7,6 +7,7 @@ import type { QueryDependencies } from '../Query.svelte';
 import type { MetricsCatalog } from '../metrics/metrics-catalog';
 import { doesValidateErrorApplyToTag } from './Renderer/MarkdocProcessor/doesValidateErrorApplyToNode';
 import { logger } from '../shims/logger';
+import { stableComponentId } from './common/component-id';
 
 export type ModelsByTagId = { [tagId: string]: UserComponentModel };
 
@@ -33,6 +34,7 @@ export const createModelsFromTree = (
 				parent: parentModel,
 				deps,
 				metricsCatalog,
+				componentId: stableComponentId(node),
 				serialized: serializedModels?.[node.id]
 			});
 

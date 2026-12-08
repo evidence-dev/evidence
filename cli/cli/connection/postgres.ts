@@ -73,10 +73,17 @@ function getPool(config: PostgresCredentials): pg.Pool {
 		// fire-and-forget, so the SET raced the pool's own dispatch and queued the
 		// user's query on an in-flight client — deprecated, and a hard error in pg@9.
 		// (Requires pg >= 8.20 / @types/pg >= 8.20 for the option itself.)
-		onConnect: (client) =>
-			client
+		onConnect: async (client) => {
+			// PostgresDialect escapes literals for this setting; off, a URL value's `\'` ends the literal.
+			await client
+				.query('SET standard_conforming_strings TO on')
+				.catch((err) =>
+					console.error('[postgres] failed to set standard_conforming_strings:', err.message)
+				);
+			await client
 				.query(pgSetSearchPathStatement(config.schema))
-				.catch((err) => console.error('[postgres] failed to set search_path:', err.message))
+				.catch((err) => console.error('[postgres] failed to set search_path:', err.message));
+		}
 	});
 	// node-postgres emits 'error' on the POOL when an idle backend connection dies
 	// (server restart, network blip, pooler idle-kill). With no listener that would

@@ -4,6 +4,7 @@
 	import { setRendererContext } from './renderer-context';
 	import { registerRendererOutline, registerRendererPageFilters } from './tree-registry';
 	import { page } from '$app/state';
+	import CrossFilterBar from '../../cross-filter/CrossFilterBar.svelte';
 	import { resolveOutline } from '../../print-outline/resolve-outline';
 	import { getPageFiltersContext } from '../../page-filters-context';
 	import { getInlineQueriesContext } from '../common/inline-queries';
@@ -76,4 +77,6 @@
 	bind:this={rootEl}
 >
 	<Recursive treeNode={tree} {validationErrors} />
+	<!-- Inside the content box, like filter_bar, so its sticky range is the whole report. -->
+	<CrossFilterBar />
 </div>

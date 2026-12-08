@@ -9,6 +9,7 @@ import {
 	extractSQLProps,
 	generateSQLQuery,
 	processFilterIds,
+	FILTER_PENDING,
 	type SQLQueryConfig
 } from '../user-components/common/sql-options';
 import { processColumnExpression } from '../user-components/common/sql-expression-utils';
@@ -271,14 +272,15 @@ async function repeatValues(node: Tag, scope: Scope, deps: OutlineDeps): Promise
 	const data = resolveText(attrs.data);
 	const column = resolveRepeatColumnExpression(attrs.column, resolveColumn, connection.dialect);
 	if (!data || !column || !attrs.id) throw new Error('repeat is missing data, column, or id');
+	const filterConditions = processFilterIds(
+		attrs.filters ?? [],
+		[scope.repeatFilters, deps.pageFilters],
+		connection.dialect
+	);
 	const config = buildRepeatQueryConfig({
 		data,
 		column,
-		filterConditions: processFilterIds(
-			attrs.filters ?? [],
-			[scope.repeatFilters, deps.pageFilters],
-			connection.dialect
-		),
+		filterConditions: filterConditions === FILTER_PENDING ? undefined : filterConditions,
 		where: resolveSql(attrs.where),
 		dialect: connection.dialect
 	});

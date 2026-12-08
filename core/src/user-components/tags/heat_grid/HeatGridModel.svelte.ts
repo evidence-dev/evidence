@@ -11,6 +11,11 @@ import {
 	processColumnExpression,
 	type ProcessedColumnExpression
 } from '../../common/sql-expression-utils';
+import {
+	createModelCrossFilterBinding,
+	withCrossFilterProps,
+	type CrossFilterBinding
+} from '../../../cross-filter/cross-filter-binding.svelte';
 import { heatGridSql, resolveHeatGridSqlInputs } from './sql';
 import { stableQueries } from '../../component-sql';
 
@@ -27,10 +32,17 @@ type HeatGridModelGenerics = WithDefaults<{
 
 export class HeatGridModel extends UserComponentModel<HeatGridModelGenerics> {
 	readonly query: Query;
+	readonly crossFilter: CrossFilterBinding;
 
 	constructor(init: UserComponentModelInit<HeatGridModelGenerics>) {
 		super(init, {
 			validChildClasses: undefined
+		});
+
+		this.crossFilter = createModelCrossFilterBinding(this, {
+			enabled: () => this.attributes.cross_filter,
+			data: () => this.metricCompiled?.base ?? this.resolvedData,
+			connection: () => this.deps.connection
 		});
 
 		this.query = new Query(() => this.queryConfig, init.deps, {}, init.serialized?.query);
@@ -68,9 +80,15 @@ export class HeatGridModel extends UserComponentModel<HeatGridModelGenerics> {
 	);
 
 	#keepStable = stableQueries<SQLQueryConfig>();
-	readonly queries = $derived(
+	readonly queries = $derived.by(() =>
 		this.#keepStable(
-			this.hasBlockingError ? [] : heatGridSql.queries(this.attributes, this.sqlEnv, undefined)
+			this.hasBlockingError
+				? []
+				: heatGridSql.queries(
+						withCrossFilterProps(this.attributes, this.crossFilter),
+						this.sqlEnv,
+						undefined
+					)
 		)
 	);
 	readonly queryConfig: SQLQueryConfig | undefined = $derived(

@@ -16,6 +16,7 @@
 	import { doesValidateErrorApplyToTag } from './Renderer/MarkdocProcessor/doesValidateErrorApplyToNode';
 	import { logger } from '../shims/logger';
 	import { getShowErrorsContext } from '../show-errors.context';
+	import { stableComponentId } from './common/component-id';
 
 	type Props = {
 		tag: Tag<string, UserComponentProps<Schema>>;
@@ -57,7 +58,8 @@
 			tag.id,
 			() => attributes,
 			() => componentValidationErrors,
-			Model
+			Model,
+			stableComponentId(tag)
 		);
 	}
 </script>

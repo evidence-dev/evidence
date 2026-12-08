@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { echarts } from './echarts.action';
+	import { echarts, type BrushEndParams } from './echarts.action';
 	import { mode } from 'mode-watcher';
-	import type { ECharts, EChartsOption } from 'echarts';
+	import type { ECharts, EChartsOption, ECElementEvent } from 'echarts';
 	import { cn } from '../../../shadcn/utils';
 	import { getPageRenderTrackerContext } from '../../../page-render-tracker.context.svelte';
 	import { getPrintModeContext } from '../../../print-mode.context';
@@ -18,6 +18,11 @@
 		renderer?: 'svg' | 'canvas';
 		group?: string;
 		onExtraHeightChange?: (extraHeight: number) => void;
+		onSeriesClick?: (params: ECElementEvent) => void;
+		onAxisClick?: (params: ECElementEvent) => void;
+		onBlankClick?: () => void;
+		onBrushEnd?: (params: BrushEndParams) => void;
+		onOptionsApplied?: (chart: ECharts) => void;
 	};
 
 	let {
@@ -27,7 +32,12 @@
 		class: className,
 		style: styleProp,
 		group,
-		onExtraHeightChange
+		onExtraHeightChange,
+		onSeriesClick,
+		onAxisClick,
+		onBlankClick,
+		onBrushEnd,
+		onOptionsApplied
 	}: Props = $props();
 
 	const renderTracker = getPageRenderTrackerContext();
@@ -104,6 +114,11 @@
 			group,
 			animateIntro: themeContext.activeTheme.chart?.animateIntro,
 			animateUpdates: themeContext.activeTheme.chart?.animateUpdates,
+			onSeriesClick,
+			onAxisClick,
+			onBlankClick,
+			onBrushEnd,
+			onOptionsApplied,
 			onExtraHeightChange: (extraHeight) => {
 				if (onExtraHeightChange) {
 					onExtraHeightChange(extraHeight);

@@ -304,6 +304,10 @@ export const setInlineQueryMetadataContext = (metadata: InlineQueryMetadata) => 
 	setContext(INLINE_QUERY_METADATA_CONTEXT_KEY, metadata);
 };
 
+/** Hosts without inline-query metadata (embedded previews, tests) get `undefined` instead of a throw. */
+export const tryGetInlineQueryMetadata = (): InlineQueryMetadata | undefined =>
+	getContext<InlineQueryMetadata | undefined>(INLINE_QUERY_METADATA_CONTEXT_KEY);
+
 export const getInlineQueryMetadataContext = (): InlineQueryMetadata => {
 	const context = getContext<InlineQueryMetadata | undefined>(INLINE_QUERY_METADATA_CONTEXT_KEY);
 	if (!context) {

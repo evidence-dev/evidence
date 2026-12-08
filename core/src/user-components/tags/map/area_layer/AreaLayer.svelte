@@ -11,6 +11,8 @@
 	import { getInlineQueriesContext } from '../../../common/inline-queries';
 	import { VariableProcessor } from '../../../../filter-variables/VariableProcessor';
 	import { createResolvers } from '../../../common/use-variable-processing';
+	import { getDefaultConnection } from '../../../../QueryService.context';
+	import { createCrossFilterBinding } from '../../../../cross-filter/cross-filter-binding.svelte';
 	import { resolveAreaLayerSqlInputs } from './sql';
 
 	export type AreaLayerUserProps = UserComponentProps<typeof schema> & SQLProps;
@@ -51,10 +53,32 @@
 
 	let areaLayer: ReturnType<typeof mapContext.addAreaLayer>['areaLayer'] | undefined = $state();
 
+	const connection = getDefaultConnection();
+	const crossFilter = createCrossFilterBinding({
+		enabled: () => processedProps.cross_filter,
+		data: () => processedProps.data,
+		connection: () => connection,
+		columns: () => areaLayer?.crossFilterColumns ?? [],
+		resultColumns: () => areaLayer?.query.result?.columns
+	});
+	$effect(() => crossFilter.register());
+
 	onMount(() => {
-		const { areaLayer: layer, removeAreaLayer } = mapContext.addAreaLayer(() => processedProps);
+		const { areaLayer: layer, removeAreaLayer } = mapContext.addAreaLayer(
+			() => processedProps,
+			crossFilter
+		);
 		areaLayer = layer;
 		return removeAreaLayer;
+	});
+
+	// Highlight this layer's own selection whenever it (or the layer) changes.
+	$effect(() => {
+		const map = mapContext.getMap();
+		if (!areaLayer || !map) return;
+		void crossFilter.peerSelections;
+		void areaLayer.isAddedToMap;
+		areaLayer.applySelection(map);
 	});
 
 	// Register query with query info context

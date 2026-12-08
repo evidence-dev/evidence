@@ -8,6 +8,9 @@ import { Filters } from './Filters.svelte';
 import { ToggleFilter } from './user-components/tags/toggle/ToggleFilter.svelte';
 import type { FilterClass } from './Filter.svelte';
 import { InlineQueries } from './user-components/common/inline-queries';
+import { TextInputFilter } from './user-components/tags/text_input/TextInputFilter.svelte';
+import { ClickHouseDialect } from './sql-dialect';
+import { wrapSqlSentinel } from './translations/translation-value';
 
 function createFiltersWithToggle(value: boolean): Filters {
 	const filters = new Filters({
@@ -298,6 +301,16 @@ describe('comment tokens are not interpolated', () => {
 		expect(hasTemplating('SELECT 1 -- see {{other_query}}')).toBe(false);
 		expect(hasTemplating('/* uses {{other_query}} */ SELECT 1')).toBe(false);
 	});
+
+	it('keeps a comment the author wrote inside a template fallback', () => {
+		const iq = new InlineQueries({ filterContexts: undefined });
+		const result = interpolateQueryStrings(
+			"SELECT * FROM t WHERE region = {{ region.value | 'East' -- default region\n}}",
+			[],
+			iq
+		);
+		expect(result.sql).toBe("SELECT * FROM t WHERE region = 'East' -- default region");
+	});
 });
 
 // Regression: a direct or mutual inline-query cycle must surface a graceful
@@ -419,5 +432,68 @@ describe('QEv3 pass-through of unknown bare placeholders', () => {
 			'sql'
 		);
 		expect(result.errors.length).toBeGreaterThan(0);
+	});
+});
+
+describe('sentinel characters in filter values', () => {
+	function textInputs(values: Record<string, string>): Filters {
+		const filters = new Filters({
+			url: undefined,
+			updateUrl: undefined,
+			projectSettings: undefined,
+			language: undefined,
+			dialect: () => new ClickHouseDialect()
+		});
+		for (const [id, value] of Object.entries(values)) {
+			const input = filters.create(
+				{ id, userComponentName: 'text_input', attributes: {} },
+				TextInputFilter as unknown as FilterClass<'text_input', Record<string, unknown>>
+			) as TextInputFilter;
+			input.value = value;
+		}
+		return filters;
+	}
+
+	const OPEN = '\uE000ev-tsql\uE001';
+	const CLOSE = '\uE002ev-tsql\uE003';
+
+	it('cannot forge a translation escape that swallows author SQL between two values', () => {
+		const between = "' AND is_public = true AND b = '";
+		const filters = textInputs({ s1: `x${OPEN}${between.length}:`, s2: CLOSE });
+		const { sql } = interpolateQueryStrings(
+			"SELECT * FROM t WHERE a = '{{s1}}' AND is_public = true AND b = '{{s2}}'",
+			[filters],
+			new InlineQueries({ filterContexts: [filters] }),
+			'sql',
+			undefined,
+			new ClickHouseDialect()
+		);
+		expect(sql).toBe(
+			"SELECT * FROM t WHERE a = 'xev-tsql32:' AND is_public = true AND b = 'ev-tsql'"
+		);
+	});
+
+	it('cannot forge a comment placeholder', () => {
+		const filters = textInputs({ s1: '\u0000c0\u0000' });
+		const { sql } = interpolateQueryStrings(
+			"SELECT * FROM t WHERE a = '{{s1}}' -- note",
+			[filters],
+			new InlineQueries({ filterContexts: [filters] }),
+			'sql'
+		);
+		expect(sql).toBe("SELECT * FROM t WHERE a = 'c0' -- note");
+	});
+
+	it('still finalises an author-written translation fallback', () => {
+		const filters = textInputs({});
+		const { sql } = interpolateQueryStrings(
+			`SELECT ${wrapSqlSentinel("it's")} AS label`,
+			[filters],
+			new InlineQueries({ filterContexts: [filters] }),
+			'sql',
+			undefined,
+			new ClickHouseDialect()
+		);
+		expect(sql).toBe("SELECT it\\'s AS label");
 	});
 });

@@ -398,6 +398,12 @@ export class XAxisModel {
 		return { format, fullValueMap };
 	});
 
+	/** The bucket a time axis plots at (explicit `date_grain`, else inferred from the data); undefined off a time axis. */
+	get timeAxisGrain(): TimeAxisGrain | undefined {
+		const analysis = this.#analysis;
+		return analysis?.type === 'time' ? analysis.timeAxisGrain : undefined;
+	}
+
 	get formatter() {
 		return this.#formatter.format;
 	}

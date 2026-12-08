@@ -4,7 +4,12 @@
  * implementations can be added or split without downstream import churn.
  */
 
-export type { DialectJsType, DialectFunctionTypeRule, SqlDialect } from './sql-dialect/common';
+export type {
+	DialectJsType,
+	DialectFunctionTypeRule,
+	SqlDialect,
+	TimestampKind
+} from './sql-dialect/common';
 export { escapeSqlValue, isSimpleIdentifier } from './sql-dialect/common';
 
 export { ClickHouseDialect } from './sql-dialect/clickhouse';

@@ -675,12 +675,20 @@ function evaluateTemplate(
 	return { value: formatTemplateValue(propertyValue, context), hasValue: true };
 }
 
+/** Comment placeholders are NUL-delimited; translation escape markers use U+E000–U+E003. */
+export function isSqlSentinelChar(char: string): boolean {
+	return char === '\u0000' || (char >= '\uE000' && char <= '\uE003');
+}
+
 function formatTemplateValue(value: unknown, context: VariableContext): string {
 	if (typeof value === 'boolean' && context === 'sql') {
 		return value ? 'true' : 'false';
 	}
 
-	return String(value);
+	// A URL-supplied value must not forge either kind of sentinel.
+	let out = '';
+	for (const char of String(value)) if (!isSqlSentinelChar(char)) out += char;
+	return out;
 }
 
 /**

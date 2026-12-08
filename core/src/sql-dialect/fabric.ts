@@ -257,6 +257,10 @@ export class FabricDialect implements SqlDialect {
 		return escapeAnsiStringLiteral(value);
 	}
 
+	booleanLiteral(value: boolean): string {
+		return value ? '1' : '0';
+	}
+
 	nullSafeEqual(a: string, b: string): string {
 		// Fabric T-SQL does not reliably support `IS NOT DISTINCT FROM`, so expand
 		// to an explicit NULL-safe disjunction (same as BigQuery).

@@ -83,6 +83,10 @@
 		mergeCurrentSearchParams
 	} from '../../common/transform-internal-link';
 	import { page } from '$app/state';
+	import {
+		isMultiSelectEvent,
+		releaseOnUnmount
+	} from '../../../cross-filter/cross-filter-binding.svelte';
 	const localeContext = getLocaleContext();
 	const formatValue = $derived(localeContext.formatValue);
 
@@ -90,13 +94,16 @@
 	type Props = UserComponentProps<typeof schema> & SQLProps;
 
 	// Setup query infrastructure
-	const { getComponentId, setError, setCustomExportHandler } = getComponentWrapperContext();
+	const { getComponentId, setError, setCustomExportHandler, setCrossFilter } =
+		getComponentWrapperContext();
 	const componentId = $derived(getComponentId());
 	const queryInfoContext = getQueryInfoContext();
 	const printing = getPrintModeContext();
 	const rendererContext = getRendererContext();
 
 	const model = getModelContext({ expected: TableModel });
+	setCrossFilter?.(model.crossFilter);
+	releaseOnUnmount(model.crossFilter);
 	const query = model.query;
 	const projectSettings = $derived(model.projectSettings);
 
@@ -773,6 +780,29 @@
 		}
 	}
 
+	// === CROSS-FILTER ===
+	const crossFilter = model.crossFilter;
+	$effect(() => crossFilter.register());
+	// A row link already owns the click; selection would navigate away before it could show.
+	const rowsHighlightable = $derived(crossFilter.canSelect && !link);
+	// A table of only inexact columns still highlights a peer's selection; it just has nothing to click.
+	const rowsSelectable = $derived(rowsHighlightable && crossFilter.clickColumns.length > 0);
+
+	function handleRowSelect(row: Record<string, unknown>, event: MouseEvent) {
+		if (!rowsSelectable) return;
+		if (window.getSelection()?.toString()) return;
+		crossFilter.toggle(row, { multi: isMultiSelectEvent(event) });
+	}
+
+	// Shift-click adds a row; left alone it extends a text selection, which handleRowSelect reads as copying.
+	function preventShiftTextSelection(event: MouseEvent) {
+		if (event.shiftKey) event.preventDefault();
+	}
+
+	function isRowSelected(row: Record<string, unknown>): boolean {
+		return crossFilter.hasPeerSelection && crossFilter.isSelected(row);
+	}
+
 	// Use the shared comparison tooltip composable
 	const { createTooltipHandlers } = useComparisonTooltip();
 
@@ -881,29 +911,43 @@
 						{@const rowColorStyles = rowColorValue
 							? calculateColorStylesFromHex(rowColorValue)
 							: null}
+						<!-- Cross-filter: selectable data rows highlight their own selection and dim the rest -->
+						{@const rowHighlightable = rowsHighlightable && isDataRow}
+						{@const rowSelectable = rowsSelectable && isDataRow}
+						{@const rowSelected = rowHighlightable && isRowSelected(row)}
+						{@const rowDimmed = rowHighlightable && crossFilter.hasPeerSelection && !rowSelected}
 						<tr
-							class={isCollapsibleActive
-								? getRowClasses({
-										rowLines: row_lines,
-										rowShading: row_shading && !rowColorStyles,
-										isCollapsibleActive,
-										isCollapsibleSubtotal,
-										isDataRow,
-										hasRowLink: Boolean(hasRowLink),
-										isTotal: row.render_type === 'row_total',
-										totalPosition: total_position
-									})
-								: cn(
-										row_lines ? 'border-b border-(--theme-table-row-border)' : 'border-0',
-										row_shading && isDataRow && !rowColorStyles ? 'even:bg-muted' : '',
-										'transition-colors',
-										hasRowLink ? 'cursor-pointer hover:bg-(--theme-table-hover)' : ''
-									)}
+							class={cn(
+								isCollapsibleActive
+									? getRowClasses({
+											rowLines: row_lines,
+											rowShading: row_shading && !rowColorStyles,
+											isCollapsibleActive,
+											isCollapsibleSubtotal,
+											isDataRow,
+											hasRowLink: Boolean(hasRowLink),
+											isTotal: row.render_type === 'row_total',
+											totalPosition: total_position
+										})
+									: cn(
+											row_lines ? 'border-b border-(--theme-table-row-border)' : 'border-0',
+											row_shading && isDataRow && !rowColorStyles ? 'even:bg-muted' : '',
+											'transition-colors',
+											hasRowLink ? 'cursor-pointer hover:bg-(--theme-table-hover)' : ''
+										),
+								rowSelectable && 'cursor-pointer hover:bg-(--theme-table-hover)',
+								rowSelected && 'bg-primary/10 even:bg-primary/10 hover:bg-primary/15',
+								rowDimmed && 'opacity-50'
+							)}
+							aria-selected={rowHighlightable ? rowSelected : undefined}
+							onmousedown={rowSelectable ? preventShiftTextSelection : undefined}
 							onclick={isCollapsibleSubtotal
 								? () => toggleGroupCollapse(subtotalGroupKey)
 								: hasRowLink
 									? () => handleRowClick(row)
-									: undefined}
+									: rowSelectable
+										? (e) => handleRowSelect(row, e)
+										: undefined}
 						>
 							{#each displayPivotData.columns
 								.map( (col, tableColumnIndex) => ({ col, tableColumnIndex, cellColumnMeta: displayPivotData.columnMeta.find((c) => c.key === col) }) )
@@ -1318,7 +1362,9 @@
 				/>
 			{:else}
 				<!-- No results state -->
-				<TableNoResults />
+				<TableNoResults
+					message={crossFilter.filtered && !error ? 'No data for this selection' : undefined}
+				/>
 			{/if}
 		</table>
 

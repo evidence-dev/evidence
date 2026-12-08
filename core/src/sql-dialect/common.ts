@@ -15,6 +15,7 @@
  */
 export type DialectJsType = 'string' | 'number' | 'boolean' | 'date' | 'object' | 'unknown';
 export type DialectFunctionTypeRule = DialectJsType | '*';
+export type TimestampKind = 'utc' | 'wall';
 
 const SIMPLE_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 export function isSimpleIdentifier(identifier: string): boolean {
@@ -248,6 +249,19 @@ export interface SqlDialect {
 	 * the caller still writes the surrounding quotes.
 	 */
 	escapeStringLiteral(value: string): string;
+	/** A boolean literal; undefined means `TRUE`/`FALSE`. T-SQL has none and compares `bit` with `1`/`0`. */
+	booleanLiteral?(value: boolean): string;
+	/**
+	 * How values of a result column of this warehouse `type` reach JS, when a plain literal
+	 * would read them differently in a non-UTC session: `utc` for instants the connector
+	 * renders in UTC, `wall` for each value's wall clock in its own offset. Undefined for
+	 * every type whose plain literal already compares equal.
+	 */
+	timestampKind?(type: string): TimestampKind | undefined;
+	/** A `utc` value (`YYYY-MM-DD HH:MM:SS[.f]`) as an instant literal the session time zone can't shift. */
+	utcTimestampLiteral?(wallClock: string): string;
+	/** `expr` read as the wall clock of its own offset, to compare with a `wall` value. */
+	wallClockExpr?(expr: string): string;
 	nullSafeEqual(a: string, b: string): string;
 	iff(cond: string, a: string, b: string): string;
 	/**

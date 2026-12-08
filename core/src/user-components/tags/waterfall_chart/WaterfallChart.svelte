@@ -65,6 +65,10 @@
 		resolveBarWidth,
 		resolveSeriesStyleOverrides
 	} from './waterfall-layout';
+	import {
+		createCrossFilterBinding,
+		withCrossFilterProps
+	} from '../../../cross-filter/cross-filter-binding.svelte';
 
 	const localeContext = getLocaleContext();
 	const { t } = localeContext;
@@ -132,6 +136,14 @@
 	const info_link_title = $derived(resolveText(props.info_link_title) || '');
 	const totalLabel = $derived(resolveText(props.total_label) || t('common.total'));
 	const date_grain = $derived(sqlInputs.date_grain);
+
+	// Consume-only: a waterfall's bars are running totals, not marks that map to one row.
+	const crossFilter = createCrossFilterBinding({
+		enabled: () => props.cross_filter,
+		data: () => sqlInputs.tableName,
+		connection: () => connection
+	});
+	$effect(() => crossFilter.register());
 	const x_fmt = $derived(resolveText(props.x_fmt));
 	const y_fmt = $derived(resolveText(props.y_fmt));
 	const showLegend = $derived(resolveBoolean(props.legend) ?? true);
@@ -160,7 +172,11 @@
 
 	const keepStable = stableQueries<SQLQueryConfig>();
 	const queries = $derived(
-		keepStable(hasValidationErrors ? [] : waterfallChartSql.queries(props, env, undefined))
+		keepStable(
+			hasValidationErrors
+				? []
+				: waterfallChartSql.queries(withCrossFilterProps(props, crossFilter), env, undefined)
+		)
 	);
 	const queryConfig = $derived(queries.find((q) => q.role === 'data')?.config);
 

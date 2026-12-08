@@ -86,6 +86,8 @@ export type UserComponentModelInit<T extends GenericsShape = GenericsDefaults> =
 	deps: QueryDependencies;
 	/** Project semantic-metrics catalog, used to compile a `metric=` reference. */
 	metricsCatalog?: MetricsCatalog;
+	/** The tag's stable (source-location) id — the same one its ComponentWrapper reports. */
+	componentId?: string;
 	serialized?: T['Serialized'];
 };
 

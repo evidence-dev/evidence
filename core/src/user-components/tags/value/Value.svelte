@@ -2,6 +2,7 @@
 	import type { UserComponentProps } from '../../types';
 	import { schema } from './schema';
 	import { getComponentWrapperContext } from '../../common/component-wrapper-context';
+	import { releaseOnUnmount } from '../../../cross-filter/cross-filter-binding.svelte';
 	import LoaderCircle from 'lucide-svelte/icons/loader-circle';
 	import { getLocaleContext } from '../../../locale/locale.context.svelte';
 	import { getQueryInfoContext } from '../../../query-info-context.svelte';
@@ -19,7 +20,7 @@
 	const localeContext = getLocaleContext();
 	const formatValue = $derived(localeContext.formatValue);
 
-	const { getComponentId, setError /*hasBlockingErrors*/ } = getComponentWrapperContext();
+	const { getComponentId, setError, setCrossFilter } = getComponentWrapperContext();
 	const componentId = $derived(getComponentId());
 
 	const queryInfoContext = getQueryInfoContext();
@@ -35,6 +36,8 @@
 	const redNegatives = $derived(props.redNegatives ?? false);
 
 	const model = getModelContext({ expected: ValueModel });
+	setCrossFilter?.(model.crossFilter);
+	releaseOnUnmount(model.crossFilter);
 	const info = $derived(model.resolvedInfo);
 	const info_link = $derived(model.resolvedInfo_link);
 	const info_link_title = $derived(model.resolvedInfo_link_title);

@@ -1,4 +1,11 @@
-import { registerTheme, init, connect, type EChartsOption, type ECharts } from 'echarts';
+import {
+	registerTheme,
+	init,
+	connect,
+	type EChartsOption,
+	type ECharts,
+	type ECElementEvent
+} from 'echarts';
 import { echartsDarkTheme, echartsLightTheme } from './echarts-themes';
 import type { RendererType } from 'echarts/types/src/util/types.js';
 import type { Action } from 'svelte/action';
@@ -18,6 +25,16 @@ interface Options {
 	onDestroy?: () => void;
 	onReady?: () => void;
 	onExtraHeightChange?: (extraHeight: number) => void;
+	/** Fires for clicks on a series mark (`params.componentType === 'series'`). Read live on each click. */
+	onSeriesClick?: (params: ECElementEvent) => void;
+	/** Fires for clicks on an axis label (`params.componentType` is `xAxis`/`yAxis`); needs `triggerEvent` on the axis. */
+	onAxisClick?: (params: ECElementEvent) => void;
+	/** Fires for a click that hit no graphic element at all (empty plot, margins). Never after a drag. */
+	onBlankClick?: () => void;
+	/** Fires when a brush gesture ends, with the brushed areas. Read live on each gesture. */
+	onBrushEnd?: (params: BrushEndParams) => void;
+	/** After every `setOption`; per-instance state (brush cursor) is re-applied here, not on `finished`, which it would re-trigger. */
+	onOptionsApplied?: (chart: ECharts) => void;
 	printing?: boolean;
 	// id linking this chart to others via echarts.connect (synced tooltip/zoom).
 	group?: string;
@@ -31,6 +48,20 @@ interface Options {
 	animateUpdates?: boolean;
 }
 
+/** One brushed area as reported by ECharts' `brushEnd` event. */
+export type BrushArea = {
+	brushType: 'rect' | 'polygon' | 'lineX' | 'lineY';
+	/** Pixel range: `[x0, x1]` for lineX/lineY, `[[x0, x1], [y0, y1]]` for rect. */
+	range: number[] | number[][];
+	/** Axis-value range when the area sits on a coordinate system. */
+	coordRange?: number[] | number[][];
+	xAxisIndex?: number;
+	yAxisIndex?: number;
+};
+
+export type BrushEndParams = { areas: BrushArea[] };
+
+/** Check if ECharts options contain actual series data */
 // Charts pass {} while loading and set series once the query settles (even if 0 rows).
 function hasSeriesData(opts: EChartsOption): boolean {
 	return opts.series !== undefined;
@@ -124,6 +155,23 @@ export const echarts: Action<HTMLDivElement, Options> = (node, options) => {
 	chart.on('finished', finishedListener);
 	chart.on('rendered', renderedListener);
 
+	// `options` is reassigned on update, so the latest handler is always the one called.
+	const clickListener = (params: ECElementEvent) => {
+		if (params.componentType === 'series') options.onSeriesClick?.(params);
+		else if (params.componentType === 'xAxis' || params.componentType === 'yAxis')
+			options.onAxisClick?.(params);
+	};
+	chart.on('click', clickListener);
+	// zrender suppresses `click` after a drag, so a finished brush never reads as a blank click.
+	const blankClickListener = (event: { target?: unknown }) => {
+		if (!event.target) options.onBlankClick?.();
+	};
+	chart.getZr().on('click', blankClickListener);
+	const brushEndListener = (params: unknown) => {
+		options.onBrushEnd?.(params as BrushEndParams);
+	};
+	chart.on('brushEnd', brushEndListener);
+
 	// Apply initial options AFTER listeners so we don't miss first render events
 	const initialOptions = getOptionsForEnvironment(
 		options.echartsOptions,
@@ -154,6 +202,7 @@ export const echarts: Action<HTMLDivElement, Options> = (node, options) => {
 		if (measured) chart.setOption(measured);
 	};
 	applyLaidOutOptions();
+	options.onOptionsApplied?.(chart);
 
 	// Ensure we don't wait forever if events don't fire
 	// Kick off a readiness check even if events don't fire
@@ -276,6 +325,7 @@ export const echarts: Action<HTMLDivElement, Options> = (node, options) => {
 			height: node.clientHeight
 		});
 		applyLaidOutOptions(true);
+		options.onOptionsApplied?.(chart);
 	});
 	resizeObserver.observe(node);
 
@@ -309,6 +359,7 @@ export const echarts: Action<HTMLDivElement, Options> = (node, options) => {
 				);
 				appliedOptions = opts;
 				applyLaidOutOptions(true);
+				newOptions.onOptionsApplied?.(chart);
 
 				// Re-apply theme if mode or theme config changed
 				if (newOptions.theme !== options.theme || themesChanged) {
@@ -360,6 +411,9 @@ export const echarts: Action<HTMLDivElement, Options> = (node, options) => {
 			try {
 				chart.off('finished', finishedListener);
 				chart.off('rendered', renderedListener);
+				chart.off('click', clickListener);
+				chart.getZr()?.off('click', blankClickListener);
+				chart.off('brushEnd', brushEndListener);
 			} catch (_e) {
 				// no-op
 			}

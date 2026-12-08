@@ -33,6 +33,7 @@ import {
 } from '../../custom-components';
 import { tags as builtInTags, nodes as builtInNodes } from '../../..';
 import get from 'lodash/get';
+import { isReservedCrossFilterId } from '../../../cross-filter/CrossFilter.svelte';
 
 const tokenizer = new Markdoc.Tokenizer({ allowComments: true, allowIndentation: true });
 
@@ -1179,6 +1180,25 @@ function validateDuplicateFilterIds(
 			if (referencedPartials.has(partialName)) {
 				collectFilterDefinitions(partialAst, filterDefinitions);
 			}
+		}
+	}
+
+	// `cross_filter` (and `cross_filter:<group>`) are the page cross-filter's
+	// own ids and URL params; an input using one would silently displace it.
+	for (const [filterId, nodes] of filterDefinitions) {
+		if (!isReservedCrossFilterId(filterId)) continue;
+		for (const node of nodes) {
+			errors.push({
+				type: node.type,
+				lines: node.lines,
+				location: node.location,
+				error: {
+					id: 'reserved-filter-id',
+					level: 'error',
+					message: `"${filterId}" is reserved for cross-filtering. Give this input a different id.`,
+					location: node.location
+				}
+			});
 		}
 	}
 

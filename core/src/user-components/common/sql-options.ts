@@ -316,6 +316,8 @@ function inlineFragmentJoins(fragments: Fragment[]): string | undefined {
 export interface SQLQueryResult {
 	sql: string;
 	error?: string;
+	/** A filter is waiting on metadata; there is no query to run yet (not an error). */
+	pending?: boolean;
 }
 
 /**
@@ -481,9 +483,11 @@ export function generateSQLQuery(
 	}
 
 	// Process filter IDs if provided
-	let processedFilterSql;
+	let processedFilterSql: string | undefined;
 	if (config.filterIds && filterContexts) {
-		processedFilterSql = processFilterIds(config.filterIds, filterContexts, dialect);
+		const filterSql = processFilterIds(config.filterIds, filterContexts, dialect, config.columns);
+		if (filterSql === FILTER_PENDING) return { sql: '', pending: true };
+		processedFilterSql = filterSql;
 	}
 
 	// Use either provided filterSql or processed filterSql
@@ -860,20 +864,52 @@ export function processFilterIds(
 	// Required (no default): each caller must pass its consuming query's dialect. A
 	// default silently rendered cascading-filter predicates in the wrong dialect on
 	// non-ClickHouse warehouses when a caller forgot it.
-	dialect: SqlDialect
-): string | undefined {
+	dialect: SqlDialect,
+	columns?: ProcessedColumns
+): string | undefined | FilterPending {
 	if (!filterIds) return undefined;
 
-	const sqls = filterIds
-		.filter((id): id is string => typeof id === 'string')
-		.map((id) => {
+	const sqls: string[] = [];
+	for (const entry of filterIds) {
+		let sql: string | undefined | FilterPending;
+		if (isInlineFilterPredicate(entry)) sql = entry.predicateSql(dialect, columns);
+		else if (typeof entry === 'string') {
 			// Render with the consuming query's dialect, not the filter's ambient one.
-			const filterContext = filterContexts.find((filterContext) => filterContext?.has(id));
-			return filterContext?.get(id)?.predicateSql(dialect);
-		})
-		.filter((sql): sql is string => Boolean(sql));
+			const filterContext = filterContexts.find((filterContext) => filterContext?.has(entry));
+			sql = filterContext?.get(entry)?.predicateSql(dialect);
+		}
+		if (sql === FILTER_PENDING) return FILTER_PENDING;
+		if (sql) sqls.push(sql);
+	}
 
 	return sqls.length > 0 ? sqls.join(' AND ') : undefined;
+}
+
+/**
+ * A predicate whose column can only be resolved through metadata that is still
+ * loading. Consumers hold their query (loading state) instead of running it
+ * unfiltered and re-running once the metadata lands.
+ */
+export const FILTER_PENDING: unique symbol = Symbol('filter-pending');
+export type FilterPending = typeof FILTER_PENDING;
+
+/**
+ * A predicate a component binds into its own `filterIds` list, next to the
+ * author's filter ids. Unlike a page filter looked up by id, it renders per
+ * consumer — the cross-filter uses this to exclude a component's own selection
+ * and to resolve selection columns against the consumer's SELECT list.
+ */
+export interface InlineFilterPredicate {
+	predicateSql(dialect: SqlDialect, columns?: ProcessedColumns): string | undefined | FilterPending;
+}
+
+export function isInlineFilterPredicate(entry: unknown): entry is InlineFilterPredicate {
+	return (
+		typeof entry === 'object' &&
+		entry !== null &&
+		'predicateSql' in entry &&
+		typeof (entry as InlineFilterPredicate).predicateSql === 'function'
+	);
 }
 // Additional SQL options can be added here in the future
 

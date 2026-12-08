@@ -13,6 +13,7 @@ import {
 } from '../../validators';
 import { ifCondition } from '../../validators/ifCondition';
 import { SQL_OPTIONS } from '../../common/sql-options';
+import { CROSS_FILTER_ATTRIBUTE } from '../../../cross-filter/cross-filter-attribute';
 import { WIDTH_ATTRIBUTE } from '../../common/width-attribute';
 import { ZodAttribute, booleanVariableSchema } from '../../common/zod-attribute';
 import { z } from 'zod';
@@ -112,6 +113,7 @@ const attributes = {
 		suggestionType: 'filter',
 		affectsQuery: true
 	},
+	...CROSS_FILTER_ATTRIBUTE,
 	...SQL_OPTIONS,
 	...WIDTH_ATTRIBUTE
 } as const satisfies UserComponentSchema['attributes'];

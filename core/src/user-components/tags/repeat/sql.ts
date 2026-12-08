@@ -1,6 +1,6 @@
 import type { ComponentSql, ComponentSqlEnv } from '../../component-sql';
 import type { UserComponentProps } from '../../types';
-import { processFilterIds, type SQLQueryConfig } from '../../common/sql-options';
+import { FILTER_PENDING, processFilterIds, type SQLQueryConfig } from '../../common/sql-options';
 import { buildRepeatQueryConfig, resolveRepeatColumnExpression } from './build-repeat-query-config';
 import type { schema } from './schema';
 
@@ -21,7 +21,9 @@ export const repeatSql: ComponentSql<RepeatSqlProps, undefined, SQLQueryConfig> 
 		const filters = props.filters ?? [];
 
 		// Repeat folds `filters` into its WHERE itself (env.filterContexts) instead of passing them to Query.
-		const filterConditions = processFilterIds(filters, env.filterContexts, env.dialect);
+		const filterSql = processFilterIds(filters, env.filterContexts, env.dialect);
+		// Only string ids here, which never pend; keep the type narrow for the builder.
+		const filterConditions = filterSql === FILTER_PENDING ? undefined : filterSql;
 
 		if (!data || !column || !props.id) {
 			return [];

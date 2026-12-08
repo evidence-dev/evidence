@@ -6,6 +6,7 @@ import { ClickHouseDialect } from '../../../../sql-dialect';
 import type { AnyRowType } from '../../../interfaces/query-service';
 import type { Connection } from '../../../../connection';
 import { AreaLayerModel } from './AreaLayerModel.svelte';
+import type { CrossFilterBinding } from '../../../../cross-filter/cross-filter-binding.svelte';
 
 class TestBounds {
 	extend() {
@@ -31,6 +32,11 @@ vi.mock('../map-gl', async () => {
 class TestMap {
 	sources = new Map<string, maplibregl.SourceSpecification>();
 	layers = new Map<string, maplibregl.LayerSpecification>();
+	paint = new Map<string, unknown>();
+
+	setPaintProperty(layerId: string, property: string, value: unknown) {
+		this.paint.set(`${layerId}:${property}`, value);
+	}
 
 	getSource(id: string) {
 		return this.sources.get(id);
@@ -124,7 +130,11 @@ const BASE_PROPS = {
 	show_unmatched: true
 };
 
-function createModel(getRows: () => AnyRowType[], props: Record<string, unknown> = {}) {
+function createModel(
+	getRows: () => AnyRowType[],
+	props: Record<string, unknown> = {},
+	crossFilter?: CrossFilterBinding
+) {
 	const queryCalls = vi.fn();
 	const connection: Connection = {
 		id: 'default',
@@ -137,13 +147,20 @@ function createModel(getRows: () => AnyRowType[], props: Record<string, unknown>
 	};
 	let model!: AreaLayerModel;
 	const cleanup = $effect.root(() => {
-		model = new AreaLayerModel(() => ({ ...BASE_PROPS, ...props }) as never, {
-			connection,
-			filterContexts: [],
-			inlineQueries: undefined,
-			projectSettings: undefined,
-			defaultRefreshInterval: undefined
-		});
+		model = new AreaLayerModel(
+			() => ({ ...BASE_PROPS, ...props }) as never,
+			{
+				connection,
+				filterContexts: [],
+				inlineQueries: undefined,
+				projectSettings: undefined,
+				defaultRefreshInterval: undefined
+			},
+			undefined,
+			0,
+			undefined,
+			crossFilter
+		);
 	});
 	return { model, queryCalls, cleanup };
 }
@@ -232,6 +249,24 @@ describe('AreaLayerModel map source integration', () => {
 		model.removeFromMap(map as never);
 		expect(map.sources.size).toBe(0);
 		expect(map.layers.size).toBe(0);
+		cleanup();
+	});
+
+	it('fades every area when a peer selection matches none of them', async () => {
+		const peer = {
+			canSelect: false,
+			hasPeerSelection: true,
+			isSelected: () => false,
+			predicateSql: () => undefined
+		} as unknown as CrossFilterBinding;
+		const { model, cleanup } = createModel(() => [{ state: 'California', sales: 10 }], {}, peer);
+		await settleQuery();
+
+		const map = new TestMap();
+		await model.addToMap(map as never, ['#f7fbff', '#08306b'], 'light', 'labels');
+		expect(map.paint.get(`${model.layerId}:fill-opacity`)).toEqual(
+			expect.arrayContaining(['case'])
+		);
 		cleanup();
 	});
 

@@ -11,6 +11,11 @@ import {
 	processColumnExpression,
 	type ProcessedColumnExpression
 } from '../../common/sql-expression-utils';
+import {
+	createModelCrossFilterBinding,
+	withCrossFilterProps,
+	type CrossFilterBinding
+} from '../../../cross-filter/cross-filter-binding.svelte';
 import { progressBarsSql, resolveProgressBarsSqlInputs } from './sql';
 import { stableQueries } from '../../component-sql';
 
@@ -27,10 +32,17 @@ type ProgressBarsModelGenerics = WithDefaults<{
 
 export class ProgressBarsModel extends UserComponentModel<ProgressBarsModelGenerics> {
 	readonly query: Query;
+	readonly crossFilter: CrossFilterBinding;
 
 	constructor(init: UserComponentModelInit<ProgressBarsModelGenerics>) {
 		super(init, {
 			validChildClasses: undefined
+		});
+
+		this.crossFilter = createModelCrossFilterBinding(this, {
+			enabled: () => this.attributes.cross_filter,
+			data: () => this.resolvedData,
+			connection: () => this.deps.connection
 		});
 
 		this.query = new Query(() => this.queryConfig, init.deps, {}, init.serialized?.query);
@@ -85,9 +97,15 @@ export class ProgressBarsModel extends UserComponentModel<ProgressBarsModelGener
 	});
 
 	#keepStable = stableQueries<SQLQueryConfig>();
-	readonly queries = $derived(
+	readonly queries = $derived.by(() =>
 		this.#keepStable(
-			this.hasBlockingError ? [] : progressBarsSql.queries(this.attributes, this.sqlEnv, undefined)
+			this.hasBlockingError
+				? []
+				: progressBarsSql.queries(
+						withCrossFilterProps(this.attributes, this.crossFilter),
+						this.sqlEnv,
+						undefined
+					)
 		)
 	);
 	readonly queryConfig: SQLQueryConfig | undefined = $derived(

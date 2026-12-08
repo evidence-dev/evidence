@@ -15,7 +15,9 @@ import {
 	validateFormatCode,
 	validateEmptyAttributes,
 	validateVariablesInComponent,
-	validateAxisMinMax
+	validateAxisMinMax,
+	crossFilterColumnsRequireCrossFilter,
+	crossFilterColumnsAreDimensions
 } from '../../../validators';
 import { WIDTH_ATTRIBUTE } from '../../../common/width-attribute';
 import { HEIGHT_ATTRIBUTE } from '../../../common/height-attribute';
@@ -28,6 +30,10 @@ import { xAxisOptionsSchema } from './x-axis-options-schema';
 import { yAxisOptionsSchema } from './y-axis-options-schema';
 import { z } from 'zod';
 import { HANDLE_MISSING_ATTRIBUTE } from '../../../common/handle-missing-attribute';
+import {
+	CROSS_FILTER_ATTRIBUTE,
+	CROSS_FILTER_COLUMNS_ATTRIBUTE
+} from '../../../../cross-filter/cross-filter-attribute';
 import { colorPaletteSchema, seriesColorsSchema } from '../../../common/chart-options-schema';
 import { setZodMetadata } from '../../../common/zod-metadata';
 
@@ -55,6 +61,8 @@ const attributes = {
 		suggestionType: 'filter',
 		affectsQuery: true
 	},
+	...CROSS_FILTER_ATTRIBUTE,
+	...CROSS_FILTER_COLUMNS_ATTRIBUTE,
 	...DATE_RANGE_ATTRIBUTE,
 	...DATE_GRAIN_ATTRIBUTE,
 	...HANDLE_MISSING_ATTRIBUTE,
@@ -233,6 +241,8 @@ export const schema = {
 	keywords: ['mixed chart', 'combination chart', 'dual axis'],
 	selfClosing: false,
 	validate: and(
+		crossFilterColumnsRequireCrossFilter,
+		crossFilterColumnsAreDimensions(['x', 'y', 'series']),
 		tableExists('data'),
 		filtersExist('filters'),
 		validateSqlExpression('x', 'data', 'select'),

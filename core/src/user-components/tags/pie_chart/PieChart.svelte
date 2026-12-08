@@ -34,6 +34,16 @@
 		renderTooltipExtras
 	} from '../../common/tooltip-fields';
 	import { getMetricsCatalogContext } from '../../../metrics/metrics-catalog';
+	import {
+		createCrossFilterBinding,
+		isMultiSelectEvent,
+		withCrossFilterProps
+	} from '../../../cross-filter/cross-filter-binding.svelte';
+	import {
+		crossFilterDimOpacity,
+		fadeCrossFilterHighlight
+	} from '../echarts/cross-filter-highlight';
+	import type { ECElementEvent } from 'echarts';
 
 	const localeContext = getLocaleContext();
 	const formatValue = $derived(localeContext.formatValue);
@@ -121,9 +131,53 @@
 	const categoryColumn = $derived(categoryProcessed.alias);
 	const valueColumn = $derived(valueProcessed.alias);
 
+	const crossFilter = createCrossFilterBinding({
+		enabled: () => props.cross_filter,
+		data: () => sqlInputs.tableName,
+		connection: () => connection,
+		columns: () =>
+			category ? [{ alias: categoryProcessed.alias, sql: categoryProcessed.sqlWithoutAlias }] : [],
+		resultColumns: () => query.result?.columns
+	});
+	$effect(() => crossFilter.register());
+
+	function handleSeriesClick(params: ECElementEvent) {
+		const row = (data as DataPoint[])[params.dataIndex];
+		if (!row) return;
+		crossFilter.toggle(row as Record<string, unknown>, {
+			multi: isMultiSelectEvent(params.event?.event)
+		});
+	}
+
+	function handleBlankClick() {
+		if (crossFilter.hasPeerSelection) crossFilter.clear();
+	}
+
+	// Legend entries are the slices; clicking one selects that category.
+	const legendSelect = $derived(
+		crossFilter.canSelect
+			? (name: string, event: MouseEvent) => {
+					const row = (data as DataPoint[]).find((r) => String(r[categoryColumn]) === name);
+					if (row)
+						crossFilter.toggle(row as Record<string, unknown>, {
+							multi: isMultiSelectEvent(event)
+						});
+				}
+			: undefined
+	);
+	const legendIsSelected = (name: string) =>
+		(data as DataPoint[]).some(
+			(r) =>
+				String(r[categoryColumn]) === name && crossFilter.isSelected(r as Record<string, unknown>)
+		);
+
 	const keepStable = stableQueries<SQLQueryConfig>();
 	const queries = $derived(
-		keepStable(hasValidationErrors ? [] : pieChartSql.queries(props, env, undefined))
+		keepStable(
+			hasValidationErrors
+				? []
+				: pieChartSql.queries(withCrossFilterProps(props, crossFilter), env, undefined)
+		)
 	);
 	const queryConfig = $derived(queries.find((q) => q.role === 'data')?.config);
 	const autoRefreshCtx = getAutoRefreshContext();
@@ -155,14 +209,23 @@
 	// formatter can read them without a second lookup.
 	const pieData = $derived.by(() => {
 		const fields = processedTooltip.fields;
+		const dimUnselected = crossFilter.hasPeerSelection;
 		return (data as DataPoint[]).map((row) => {
 			const name = String(row[categoryColumn] ?? 'null');
 			const seriesColor = series_colors?.[name];
 			const extras = extractTooltipExtras(row, fields);
+			const dimmed = dimUnselected && !crossFilter.isSelected(row as Record<string, unknown>);
+			const itemStyle =
+				seriesColor || dimmed
+					? {
+							...(seriesColor && { color: seriesColor }),
+							...(dimmed && { opacity: crossFilterDimOpacity() })
+						}
+					: undefined;
 			return {
 				name,
 				value: Number(row[valueColumn]) || 0,
-				...(seriesColor && { itemStyle: { color: seriesColor } }),
+				...(itemStyle && { itemStyle }),
 				...(extras && { extras })
 			};
 		});
@@ -253,6 +316,8 @@
 				type: 'pie',
 				radius: [inner_radius, outerRadius],
 				center: ['50%', '50%'],
+				// The selection empty state shows a message in place of the placeholder ring.
+				showEmptyCircle: !crossFilter.filtered,
 				avoidLabelOverlap: true,
 				label: {
 					show: !legend,
@@ -322,7 +387,13 @@
 
 	<div class="relative z-0 flex min-h-0 flex-1 flex-col justify-end">
 		{#if chart && legend && legend_location === 'top'}
-			<CustomLegend chartInstance={chart} legendMode="datapoints" />
+			<CustomLegend
+				chartInstance={chart}
+				legendMode="datapoints"
+				onSelect={legendSelect}
+				isSelected={legendIsSelected}
+				hasSelection={crossFilter.hasPeerSelection}
+			/>
 		{/if}
 
 		<ECharts
@@ -330,10 +401,19 @@
 			class={cn('h-full w-full flex-1', !height && 'min-h-[215px]')}
 			options={stableOptions}
 			group={props.connect_group}
+			onSeriesClick={crossFilter.canSelect ? handleSeriesClick : undefined}
+			onBlankClick={crossFilter.canSelect ? handleBlankClick : undefined}
+			onOptionsApplied={crossFilter.active ? fadeCrossFilterHighlight : undefined}
 		/>
 
 		{#if chart && legend && legend_location === 'bottom'}
-			<CustomLegend chartInstance={chart} legendMode="datapoints" />
+			<CustomLegend
+				chartInstance={chart}
+				legendMode="datapoints"
+				onSelect={legendSelect}
+				isSelected={legendIsSelected}
+				hasSelection={crossFilter.hasPeerSelection}
+			/>
 		{/if}
 
 		<div class="absolute top-2 right-2">

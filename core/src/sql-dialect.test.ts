@@ -1406,6 +1406,12 @@ describe('escapeStringLiteral', () => {
 			}
 		}
 	});
+
+	it('escapes line breaks for BigQuery, which rejects them raw in a quoted string', () => {
+		expect(new BigQueryDialect().escapeStringLiteral("line1\nline2\r\\n'")).toBe(
+			"line1\\nline2\\r\\\\n\\'"
+		);
+	});
 });
 
 describe('stringLiteralEscapesBackslash (literal-prefix policy)', () => {

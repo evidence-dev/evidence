@@ -478,6 +478,14 @@ date_range={
   Custom SQL QUALIFY condition to filter windowed results
 </ResponseField>
 
+<ResponseField name="cross_filter" type="boolean | string">
+  Enable cross-filtering: clicking a mark filters the other cross-filter components on the page and highlights the selection here. Use a string to scope to a named group, or false to opt out of a page-wide `cross_filter: true` frontmatter setting.
+</ResponseField>
+
+<ResponseField name="cross_filter_columns" type="array">
+  Which of this component's dimension columns a click selects when cross-filtering is on, e.g. `["state", "product"]`. Defaults to all of them — a table row selects on every dimension column, a stacked bar segment on its category and series. Does not enable cross-filtering by itself; use `cross_filter` or the page setting for that.
+</ResponseField>
+
 <ResponseField name="title" type="string">
   Title to display above the table
 </ResponseField>

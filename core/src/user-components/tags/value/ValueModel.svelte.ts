@@ -12,6 +12,12 @@ import {
 	type ProcessedColumnExpression
 } from '../../common/sql-expression-utils';
 import { buildComparisonQueryConfig } from '../../common/build-comparisons';
+import { buildValueSQLConfig } from './build-value-sql';
+import {
+	createModelCrossFilterBinding,
+	withCrossFilterProps,
+	type CrossFilterBinding
+} from '../../../cross-filter/cross-filter-binding.svelte';
 import { valueSql, resolveValueSqlInputs } from './sql';
 import { stableQueries } from '../../component-sql';
 
@@ -28,10 +34,17 @@ type ValueModelGenerics = WithDefaults<{
 
 export class ValueModel extends UserComponentModel<ValueModelGenerics> {
 	readonly query: Query;
+	readonly crossFilter: CrossFilterBinding;
 
 	constructor(init: UserComponentModelInit<ValueModelGenerics>) {
 		super(init, {
 			validChildClasses: undefined
+		});
+
+		this.crossFilter = createModelCrossFilterBinding(this, {
+			enabled: () => this.attributes.cross_filter,
+			data: () => this.metricCompiled?.base ?? this.resolvedData,
+			connection: () => this.deps.connection
 		});
 
 		this.query = new Query(
@@ -73,9 +86,15 @@ export class ValueModel extends UserComponentModel<ValueModelGenerics> {
 	});
 
 	#keepStable = stableQueries<SQLQueryConfig>();
-	readonly queries = $derived(
+	readonly queries = $derived.by(() =>
 		this.#keepStable(
-			this.hasBlockingError ? [] : valueSql.queries(this.attributes, this.sqlEnv, undefined)
+			this.hasBlockingError
+				? []
+				: valueSql.queries(
+						withCrossFilterProps(this.attributes, this.crossFilter),
+						this.sqlEnv,
+						undefined
+					)
 		)
 	);
 	readonly queryConfig: SQLQueryConfig | undefined = $derived(

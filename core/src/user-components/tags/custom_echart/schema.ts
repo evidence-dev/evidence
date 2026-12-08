@@ -2,6 +2,7 @@ import Markdoc, { type Config, type Node, type ValidationError } from '@markdoc/
 import type { UserComponentSchema } from '../../types';
 import { DATE_RANGE_ATTRIBUTE } from '../../common/date-options';
 import { SQL_OPTIONS, REFRESH_INTERVAL_ATTRIBUTE } from '../../common/sql-options';
+import { CROSS_FILTER_ATTRIBUTE } from '../../../cross-filter/cross-filter-attribute';
 import {
 	and,
 	filtersExist,
@@ -205,6 +206,7 @@ const attributes = {
 		suggestionType: 'filter',
 		affectsQuery: true
 	},
+	...CROSS_FILTER_ATTRIBUTE,
 	...DATE_RANGE_ATTRIBUTE,
 	title: {
 		type: String,

@@ -2,6 +2,7 @@
 	import type { UserComponentProps } from '../../types';
 	import { schema } from './schema';
 	import { getComponentWrapperContext } from '../../common/component-wrapper-context';
+	import { releaseOnUnmount } from '../../../cross-filter/cross-filter-binding.svelte';
 	import LoaderCircle from 'lucide-svelte/icons/loader-circle';
 	import { getQueryInfoContext } from '../../../query-info-context.svelte';
 	import DeltaDisplay from './DeltaDisplay.svelte';
@@ -15,7 +16,7 @@
 	import { DeltaModel } from './DeltaModel.svelte';
 	import { getModelContext } from '../../model-context.svelte';
 
-	const { getComponentId, setError } = getComponentWrapperContext();
+	const { getComponentId, setError, setCrossFilter } = getComponentWrapperContext();
 	const componentId = $derived(getComponentId());
 	const queryInfoContext = getQueryInfoContext();
 
@@ -25,6 +26,8 @@
 	const props: Props = $props();
 
 	const model = getModelContext({ expected: DeltaModel });
+	setCrossFilter?.(model.crossFilter);
+	releaseOnUnmount(model.crossFilter);
 	const query = $derived(model.query);
 	const loading = $derived(query.loading);
 

@@ -8,6 +8,10 @@
 	import { getComponentWrapperContext } from '../../common/component-wrapper-context';
 	import { getPageFiltersContext } from '../../../page-filters-context';
 	import { getInlineQueriesContext } from '../../common/inline-queries';
+	import {
+		createCrossFilterBinding,
+		withCrossFilterProps
+	} from '../../../cross-filter/cross-filter-binding.svelte';
 	import { resolveCatalogTable } from '../../../metadata/resolve-table';
 	import { setupRenderReadiness } from '../../../readiness.svelte';
 	import { getProjectSettingsContext } from '../../../project-settings.context';
@@ -115,9 +119,19 @@
 		}
 	});
 
+	const crossFilter = createCrossFilterBinding({
+		enabled: () => props.cross_filter,
+		data: () => table,
+		connection: () => connection
+	});
+
 	const keepStable = stableQueries<string>();
 	const queries = $derived(
-		keepStable(hasValidationErrors ? [] : dimensionGridSql.queries(props, env, filter?.value))
+		keepStable(
+			hasValidationErrors
+				? []
+				: dimensionGridSql.queries(withCrossFilterProps(props, crossFilter), env, filter?.value)
+		)
 	);
 
 	// Build SQL query for a single dimension

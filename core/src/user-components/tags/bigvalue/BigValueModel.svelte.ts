@@ -13,6 +13,12 @@ import {
 } from '../../common/sql-expression-utils';
 import { buildComparisonQueryConfig } from '../../common/build-comparisons';
 import { generateSparklineId } from '../../common/sql-options';
+import { buildBigValueSQLConfig } from './build-bigvalue-sql';
+import {
+	createModelCrossFilterBinding,
+	withCrossFilterProps,
+	type CrossFilterBinding
+} from '../../../cross-filter/cross-filter-binding.svelte';
 import { bigValueSql, resolveBigValueSqlInputs } from './sql';
 import { stableQueries } from '../../component-sql';
 
@@ -29,10 +35,18 @@ type BigValueModelGenerics = WithDefaults<{
 
 export class BigValueModel extends UserComponentModel<BigValueModelGenerics> {
 	readonly query: Query;
+	/** Consume-only: a big value has no marks to select, but it filters on everyone else's. */
+	readonly crossFilter: CrossFilterBinding;
 
 	constructor(init: UserComponentModelInit<BigValueModelGenerics>) {
 		super(init, {
 			validChildClasses: undefined
+		});
+
+		this.crossFilter = createModelCrossFilterBinding(this, {
+			enabled: () => this.attributes.cross_filter,
+			data: () => this.metricCompiled?.base ?? this.resolvedData,
+			connection: () => this.deps.connection
 		});
 
 		this.query = new Query(
@@ -94,9 +108,15 @@ export class BigValueModel extends UserComponentModel<BigValueModelGenerics> {
 	});
 
 	#keepStable = stableQueries<SQLQueryConfig>();
-	readonly queries = $derived(
+	readonly queries = $derived.by(() =>
 		this.#keepStable(
-			this.hasBlockingError ? [] : bigValueSql.queries(this.attributes, this.sqlEnv, undefined)
+			this.hasBlockingError
+				? []
+				: bigValueSql.queries(
+						withCrossFilterProps(this.attributes, this.crossFilter),
+						this.sqlEnv,
+						undefined
+					)
 		)
 	);
 	readonly queryConfig: SQLQueryConfig | undefined = $derived(

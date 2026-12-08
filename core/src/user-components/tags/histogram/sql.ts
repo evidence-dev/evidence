@@ -1,6 +1,6 @@
 import type { ComponentSql, ComponentSqlEnv } from '../../component-sql';
 import type { UserComponentProps } from '../../types';
-import { extractSQLProps, processFilterIds } from '../../common/sql-options';
+import { extractSQLProps, FILTER_PENDING, processFilterIds } from '../../common/sql-options';
 import { logger } from '../../../shims/logger';
 import { buildHistogramSQL } from './build-histogram-sql';
 import type { schema } from './schema';
@@ -45,6 +45,10 @@ export const histogramSql: ComponentSql<HistogramSqlProps, undefined, string> = 
 			}
 		})();
 
+		const filterSql = processFilterIds(props.filters, filterContexts, env.dialect);
+		// A cross-filter selection whose columns are still resolving: hold the query.
+		if (filterSql === FILTER_PENDING) return [];
+
 		return [
 			{
 				role: 'data',
@@ -53,7 +57,7 @@ export const histogramSql: ComponentSql<HistogramSqlProps, undefined, string> = 
 					value: inputs.value,
 					series: inputs.series,
 					where: inputs.where,
-					filterSql: processFilterIds(props.filters, filterContexts, env.dialect),
+					filterSql,
 					bin_count: inputs.binCount,
 					bin_width: inputs.binWidth,
 					limit,

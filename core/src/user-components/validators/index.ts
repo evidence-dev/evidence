@@ -17,6 +17,8 @@ export * from './validateComparison';
 export * from './validateBenchmarkProperties';
 export * from './validateSqlOptions';
 export * from './validateInfoRequiresTitle';
+export * from './crossFilterColumnsRequireCrossFilter';
+export * from './crossFilterColumnsAreDimensions';
 export * from './validateConditionalOrder';
 export * from './needsDateGrain';
 export * from './sparklineHasTimeAxis';

@@ -6,6 +6,7 @@
 	import type { UserComponentProps } from '../../types';
 	import { schema } from './schema';
 	import { getComponentWrapperContext } from '../../common/component-wrapper-context';
+	import { releaseOnUnmount } from '../../../cross-filter/cross-filter-binding.svelte';
 	import { downloadAsExcel } from '../../../shims/data-export';
 	import { DownloadModel } from './DownloadModel.svelte';
 	import { getModelContext } from '../../model-context.svelte';
@@ -17,10 +18,12 @@
 
 	type Props = UserComponentProps<typeof schema>;
 
-	const { setError } = getComponentWrapperContext();
+	const { setError, setCrossFilter } = getComponentWrapperContext();
 	const props: Props = $props();
 
 	const model = getModelContext({ expected: DownloadModel });
+	setCrossFilter?.(model.crossFilter);
+	releaseOnUnmount(model.crossFilter);
 
 	const label = $derived(model.resolvedLabel ?? t('common.download'));
 	const filename = $derived(model.resolvedFilename);

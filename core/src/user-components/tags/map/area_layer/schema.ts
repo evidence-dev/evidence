@@ -16,6 +16,7 @@ import {
 } from '../../../validators';
 import { SQL_OPTIONS } from '../../../common/sql-options';
 import { DATE_RANGE_ATTRIBUTE } from '../../../common/date-options';
+import { CROSS_FILTER_ATTRIBUTE } from '../../../../cross-filter/cross-filter-attribute';
 
 const attributes = {
 	data: {
@@ -35,6 +36,7 @@ const attributes = {
 		suggestionType: 'filter',
 		affectsQuery: true
 	},
+	...CROSS_FILTER_ATTRIBUTE,
 	geography: {
 		type: String,
 		required: false,

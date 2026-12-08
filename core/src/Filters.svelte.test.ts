@@ -38,6 +38,21 @@ describe('Filters.createExternal', () => {
 		expect(filters.filterIds).toContain('region');
 	});
 
+	it('refuses the reserved cross-filter ids so a script cannot shadow the page cross-filter', () => {
+		const filters = makeFilters();
+
+		expect(filters.createExternal('cross_filter', 'x')).toBeUndefined();
+		expect(filters.createExternal('cross_filter:sales', 'x')).toBeUndefined();
+		expect(
+			filters.createExternal('cross_filter', undefined, 'state', { static: true })
+		).toBeUndefined();
+
+		expect(filters.has('cross_filter')).toBe(false);
+		expect(filters.filterIds).not.toContain('cross_filter:sales');
+		// A look-alike id is still fine.
+		expect(filters.createExternal('cross_filtering', 'x')).toBeInstanceOf(ExternalFilter);
+	});
+
 	it('is idempotent: a second create returns the same filter without resetting its value', () => {
 		const filters = makeFilters();
 
@@ -365,11 +380,11 @@ describe('URL-supplied filter values cannot break out of a string literal', () =
 
 	it('escapes per dialect in ExternalFilter (single and array)', () => {
 		const filters = new Filters(depsWith(new ClickHouseDialect()));
-		const single = filters.createExternal('f', undefined, 'c');
+		const single = filters.createExternal('f', undefined, 'c')!;
 		expect(single.sql).toBe(`c='${CLICKHOUSE}'`);
 
 		const arrayFilters = new Filters(depsWith(new ClickHouseDialect(), JSON.stringify([PAYLOAD])));
-		const many = arrayFilters.createExternal('f', undefined, 'c');
+		const many = arrayFilters.createExternal('f', undefined, 'c')!;
 		expect(many.sql).toBe(`c IN ('${CLICKHOUSE}')`);
 		expect(many.templateValues.filter).toBe(`c IN ('${CLICKHOUSE}')`);
 	});

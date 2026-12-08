@@ -1,6 +1,6 @@
 import type { ComponentSql, ComponentSqlEnv } from '../../component-sql';
 import type { UserComponentProps } from '../../types';
-import { processFilterIds } from '../../common/sql-options';
+import { FILTER_PENDING, processFilterIds } from '../../common/sql-options';
 import { processDateRange } from '../../common/date-options';
 import { escapeSqlValue } from '../../../sql-dialect';
 import { buildDimensionGridQuery } from './build-dimension-grid-sql';
@@ -85,6 +85,7 @@ export const dimensionGridSql: ComponentSql<DimensionGridSqlProps, DimensionGrid
 
 				// Add external filter SQL from filterIds
 				const filterSql = processFilterIds(props.filters, filterContexts, env.dialect);
+				if (filterSql === FILTER_PENDING) return FILTER_PENDING;
 				if (filterSql) conditions.push(`(${filterSql})`);
 
 				// Add user's WHERE clause
@@ -105,6 +106,8 @@ export const dimensionGridSql: ComponentSql<DimensionGridSqlProps, DimensionGrid
 
 				return conditions.length > 0 ? conditions.join(' AND ') : undefined;
 			})();
+			// A cross-filter selection whose columns are still resolving: hold every dimension query.
+			if (baseWhereClause === FILTER_PENDING) return [];
 
 			// Build cross-filter WHERE clause from OTHER dimensions' selections
 			function getCrossFilterClause(excludeDimension: string): string | undefined {

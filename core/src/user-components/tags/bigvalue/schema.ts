@@ -26,6 +26,7 @@ import { baseComparisonSchema } from '../../common/comparison-schema';
 import { ZodAttribute, booleanVariableSchema } from '../../common/zod-attribute';
 import { z } from 'zod';
 import { setZodMetadata } from '../../common/zod-metadata';
+import { CROSS_FILTER_ATTRIBUTE } from '../../../cross-filter/cross-filter-attribute';
 
 const comparisonSchema = baseComparisonSchema
 	.extend({
@@ -279,6 +280,7 @@ const attributes = {
 		suggestionType: 'filter',
 		affectsQuery: true
 	},
+	...CROSS_FILTER_ATTRIBUTE,
 	...SQL_OPTIONS,
 	class_name: {
 		type: String,

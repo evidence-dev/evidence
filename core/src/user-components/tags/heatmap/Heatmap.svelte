@@ -37,6 +37,16 @@
 	} from '../../common/tooltip-fields';
 	import { resolveDeprecatedAttribute } from '../../common/resolve-deprecated-attribute';
 	import { getMetricsCatalogContext } from '../../../metrics/metrics-catalog';
+	import {
+		createCrossFilterBinding,
+		isMultiSelectEvent,
+		withCrossFilterProps
+	} from '../../../cross-filter/cross-filter-binding.svelte';
+	import {
+		crossFilterDimOpacity,
+		fadeCrossFilterHighlight
+	} from '../echarts/cross-filter-highlight';
+	import type { ECElementEvent } from 'echarts';
 
 	const localeContext = getLocaleContext();
 	const formatValue = $derived(localeContext.formatValue);
@@ -177,9 +187,41 @@
 	const yColumn = $derived(yProcessed.alias);
 	const valueColumn = $derived(valueProcessed.alias);
 
+	const crossFilter = createCrossFilterBinding({
+		enabled: () => props.cross_filter,
+		selectColumns: () => props.cross_filter_columns,
+		data: () => sqlInputs.tableName,
+		connection: () => connection,
+		columns: () =>
+			resolvedX && resolvedY
+				? [
+						{ alias: xProcessed.alias, sql: xProcessed.sqlWithoutAlias },
+						{ alias: yProcessed.alias, sql: yProcessed.sqlWithoutAlias }
+					]
+				: [],
+		resultColumns: () => query.result?.columns
+	});
+	$effect(() => crossFilter.register());
+
+	function handleSeriesClick(params: ECElementEvent) {
+		const row = heatmapData.rows[params.dataIndex];
+		if (!row) return;
+		crossFilter.toggle(row as Record<string, unknown>, {
+			multi: isMultiSelectEvent(params.event?.event)
+		});
+	}
+
+	function handleBlankClick() {
+		if (crossFilter.hasPeerSelection) crossFilter.clear();
+	}
+
 	const keepStable = stableQueries<SQLQueryConfig>();
 	const queries = $derived(
-		keepStable(hasValidationErrors ? [] : heatmapSql.queries(props, env, undefined))
+		keepStable(
+			hasValidationErrors
+				? []
+				: heatmapSql.queries(withCrossFilterProps(props, crossFilter), env, undefined)
+		)
 	);
 	const queryConfig = $derived(queries.find((q) => q.role === 'data')?.config);
 	const autoRefreshCtx = getAutoRefreshContext();
@@ -231,7 +273,7 @@
 	// Transform data for ECharts heatmap with sorting capabilities
 	const heatmapData = $derived.by(() => {
 		if (!data || data.length === 0) {
-			return { data: [], xCategories: [], yCategories: [], minValue: 0, maxValue: 0 };
+			return { data: [], rows: [], xCategories: [], yCategories: [], minValue: 0, maxValue: 0 };
 		}
 
 		// Raw unique categories (preserve extraction order)
@@ -274,24 +316,40 @@
 		// formatter can render the extra rows without a second lookup.
 		const fields = processedTooltip.fields;
 		const hasExtras = fields.length > 0;
+		const dimUnselected = crossFilter.hasPeerSelection;
 		type HeatmapPoint =
 			| [number, number, number]
-			| { value: [number, number, number]; extras?: Record<string, unknown> };
-		const transformedData: HeatmapPoint[] = data.map((row: DataPoint) => {
+			| {
+					value: [number, number, number];
+					extras?: Record<string, unknown>;
+					itemStyle?: { opacity: number };
+			  };
+		const points = data.map((row: DataPoint) => {
 			const xIndex = xCategories.indexOf(String(row[xColumn]));
 			const yIndex = yCategories.indexOf(String(row[yColumn]));
 			const val = Number(row[valueColumn]) || 0;
 			const tuple: [number, number, number] = [xIndex, yIndex, val];
-			if (!hasExtras) return tuple;
-			return { value: tuple, extras: extractTooltipExtras(row, fields) };
+			const dimmed = dimUnselected && !crossFilter.isSelected(row as Record<string, unknown>);
+			const point: HeatmapPoint =
+				hasExtras || dimmed
+					? {
+							value: tuple,
+							...(hasExtras && { extras: extractTooltipExtras(row, fields) }),
+							...(dimmed && { itemStyle: { opacity: crossFilterDimOpacity() } })
+						}
+					: tuple;
+			return { point, row };
 		});
 
-		// Sort by y coordinate ascending to ensure proper rendering
-		transformedData.sort((a, b) => {
-			const av = Array.isArray(a) ? a[1] : a.value[1];
-			const bv = Array.isArray(b) ? b[1] : b.value[1];
+		// Sort by y coordinate ascending to ensure proper rendering; rows stay
+		// index-aligned with the points so click handlers can find the source row.
+		points.sort((a, b) => {
+			const av = Array.isArray(a.point) ? a.point[1] : a.point.value[1];
+			const bv = Array.isArray(b.point) ? b.point[1] : b.point.value[1];
 			return av - bv;
 		});
+		const transformedData = points.map((p) => p.point);
+		const rows = points.map((p) => p.row);
 
 		// Calculate min/max values
 		const values = transformedData.map((d) => (Array.isArray(d) ? d[2] : d.value[2]));
@@ -300,6 +358,7 @@
 
 		return {
 			data: transformedData,
+			rows,
 			xCategories,
 			yCategories,
 			minValue,
@@ -589,6 +648,9 @@
 			class={cn('h-full w-full flex-1', !height && 'min-h-[300px]')}
 			options={stableOptions}
 			group={props.connect_group}
+			onSeriesClick={crossFilter.canSelect ? handleSeriesClick : undefined}
+			onBlankClick={crossFilter.canSelect ? handleBlankClick : undefined}
+			onOptionsApplied={crossFilter.active ? fadeCrossFilterHighlight : undefined}
 		/>
 
 		<div class="absolute top-2 right-2">

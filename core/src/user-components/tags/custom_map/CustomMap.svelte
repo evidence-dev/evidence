@@ -134,7 +134,14 @@
 			});
 			return;
 		}
-		(filter as { value: unknown }).value = value;
+		const error = filter.setFromScript(value);
+		if (error) {
+			errorSource?.report({
+				level: 'warn',
+				source: 'script',
+				message: `evidence.filters.set("${id}", …): ${error}`
+			});
+		}
 	}
 
 	function onFilterCreate(id: string, value: unknown, column?: string): void {
@@ -147,7 +154,14 @@
 			return;
 		}
 		const createdHere = !pageFilters.has(id);
-		pageFilters.createExternal(id, value, column);
+		if (!pageFilters.createExternal(id, value, column)) {
+			errorSource?.report({
+				level: 'warn',
+				source: 'script',
+				message: `evidence.filters.create("${id}", …): "${id}" is reserved for cross-filtering. Pick another id.`
+			});
+			return;
+		}
 		if (createdHere && pageFilters.isExternal(id)) createdFilterIds.add(id);
 	}
 

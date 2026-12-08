@@ -12,6 +12,7 @@ import {
 } from '../../validators';
 import { WIDTH_ATTRIBUTE } from '../../common/width-attribute';
 import { DATE_RANGE_ATTRIBUTE } from '../../common/date-options';
+import { CROSS_FILTER_ATTRIBUTE } from '../../../cross-filter/cross-filter-attribute';
 
 export const schema = {
 	render: 'dimension_grid',
@@ -93,6 +94,7 @@ export const schema = {
 			suggestionType: 'filter',
 			affectsQuery: true
 		},
+		...CROSS_FILTER_ATTRIBUTE,
 		where: {
 			type: String,
 			description: 'SQL WHERE clause to filter data',

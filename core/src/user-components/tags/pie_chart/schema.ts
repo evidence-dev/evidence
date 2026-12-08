@@ -24,6 +24,7 @@ import { z } from 'zod';
 import { TITLE_ATTRIBUTES } from '../../common/title-attributes';
 import { TOOLTIP_FIELDS_ATTRIBUTE, validateTooltipFieldFormats } from '../../common/tooltip-fields';
 import { METRIC_ATTRIBUTE } from '../../common/metric-attribute';
+import { CROSS_FILTER_ATTRIBUTE } from '../../../cross-filter/cross-filter-attribute';
 import { validateDataSources, type DataSource } from '../../common/data-sources';
 
 /** True when the component is NOT in metric mode (i.e. uses the raw data path). */
@@ -60,6 +61,7 @@ const attributes = {
 		suggestionType: 'filter',
 		affectsQuery: true
 	},
+	...CROSS_FILTER_ATTRIBUTE,
 	...DATE_RANGE_ATTRIBUTE,
 	// Category stays required in both raw and metric modes — there is no
 	// view-level default slice dimension in v1, so `metric="revenue"` without

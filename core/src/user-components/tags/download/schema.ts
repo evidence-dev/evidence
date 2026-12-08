@@ -10,6 +10,7 @@ import {
 } from '../../validators';
 import { SQL_OPTIONS } from '../../common/sql-options';
 import { MAX_DOWNLOAD_LIMIT } from '../../../constants/downloadLimit';
+import { CROSS_FILTER_ATTRIBUTE } from '../../../cross-filter/cross-filter-attribute';
 
 const attributes = {
 	data: {
@@ -53,7 +54,8 @@ const attributes = {
 		suggestionType: 'filter',
 		affectsQuery: true
 	},
-	...SQL_OPTIONS
+	...SQL_OPTIONS,
+	...CROSS_FILTER_ATTRIBUTE
 } as const satisfies UserComponentSchema['attributes'];
 
 export const schema = {

@@ -10,6 +10,10 @@ import { heatmapLayerSql } from './sql';
 import { logger } from '../../../../shims/logger';
 import type { SqlDialect } from '../../../../sql-dialect';
 import { resolveDeprecatedAttribute } from '../../../common/resolve-deprecated-attribute';
+import {
+	withCrossFilterProps,
+	type CrossFilterBinding
+} from '../../../../cross-filter/cross-filter-binding.svelte';
 
 type Expression = maplibregl.ExpressionSpecification;
 
@@ -32,13 +36,17 @@ export class HeatmapLayerModel {
 
 	private dialect: SqlDialect;
 	private metricsCatalog: MetricsCatalog | undefined;
+	/** Consume-only: a density surface has no discrete marks to select. */
+	readonly crossFilter: CrossFilterBinding | undefined;
 
 	constructor(
 		propsGetter: () => HeatmapLayerProps,
 		options: ConstructorParameters<typeof Query>[1],
-		definitionIndex: number = 0
+		definitionIndex: number = 0,
+		crossFilter?: CrossFilterBinding
 	) {
 		this.propsGetter = propsGetter;
+		this.crossFilter = crossFilter;
 		this.layerId = `heatmap-layer-${Math.random().toString(36).substr(2, 9)}`;
 		this.sourceId = `heatmap-source-${Math.random().toString(36).substr(2, 9)}`;
 		this.definitionIndex = definitionIndex;
@@ -57,7 +65,7 @@ export class HeatmapLayerModel {
 
 	private get queryConfig() {
 		return heatmapLayerSql
-			.queries(this.props, this.sqlEnv, undefined)
+			.queries(withCrossFilterProps(this.props, this.crossFilter), this.sqlEnv, undefined)
 			.find((q) => q.role === 'data')?.config;
 	}
 

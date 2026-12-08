@@ -4,6 +4,8 @@ import type { SQLQueryConfig } from './user-components/common/sql-options';
 import {
 	generateSQLQuery,
 	processFilterIds,
+	FILTER_PENDING,
+	type FilterPending,
 	generateGroupingSets,
 	generateSubtotalHelperColumns,
 	quoteUntrustedIdentifierPath,
@@ -18,6 +20,7 @@ import {
 } from './user-components/common/buildPivotResultSizeLowerBoundQuery/buildPivotResultSizeLowerBoundQuery';
 import defaults from 'lodash/defaults';
 import type { InlineQueries } from './user-components/common/inline-queries';
+import type { InlineQueryMetadata } from './metadata/inline-query-metadata.svelte';
 import type { MetricsCatalog } from './metrics/metrics-catalog';
 // posthog is only initialized in Evidence Studio; these captures no-op in the CLI.
 import posthog from 'posthog-js';
@@ -36,6 +39,8 @@ export type QueryDependencies = {
 	connection: Connection;
 	filterContexts: (Filters | undefined)[] | undefined;
 	inlineQueries: InlineQueries | undefined;
+	/** Described columns of the page's inline queries; lets a cross-filter resolve a selected column against another query's shape. */
+	inlineQueryMetadata?: InlineQueryMetadata;
 	projectSettings:
 		| MaybeGetter<ProjectSettings & { computedDefaultDateRangeEnd?: string }>
 		| undefined;
@@ -842,7 +847,7 @@ export class Query<RowType extends AnyRowType = AnyRowType> {
 	 * Build WHERE clause for check queries (pivot check, non-pivot check)
 	 * Combines user's where, date_range, and filter bar selections
 	 */
-	private buildWhereClauseForCheck(): string | undefined {
+	private buildWhereClauseForCheck(): string | undefined | FilterPending {
 		if (!this.query || typeof this.query === 'string') return undefined;
 
 		const whereParts: string[] = [];
@@ -852,8 +857,10 @@ export class Query<RowType extends AnyRowType = AnyRowType> {
 			const filterSql = processFilterIds(
 				this.query.filterIds,
 				this.deps.filterContexts,
-				this.deps.connection.dialect
+				this.deps.connection.dialect,
+				this.query.columns
 			);
+			if (filterSql === FILTER_PENDING) return FILTER_PENDING;
 			if (filterSql) whereParts.push(filterSql);
 		}
 
@@ -898,7 +905,7 @@ export class Query<RowType extends AnyRowType = AnyRowType> {
 		if (!this.query) return { sql: undefined, error: null };
 		if (typeof this.query === 'string') return { sql: this.query, error: null };
 
-		const { sql, error } = generateSQLQuery(
+		const { sql, error, pending } = generateSQLQuery(
 			{
 				...this.query,
 				page_size: undefined,
@@ -911,6 +918,7 @@ export class Query<RowType extends AnyRowType = AnyRowType> {
 			this.deps.connection.dialect
 		);
 
+		if (pending) return { sql: undefined, error: null };
 		if (error) {
 			logger.error({ err: error }, '[Query] Failed to generate dataQuery');
 			if (browser) posthog.capture('Query-dataQuery-failed', { error, query: this.query });
@@ -972,6 +980,7 @@ export class Query<RowType extends AnyRowType = AnyRowType> {
 
 		// Build WHERE clause to respect user's filters
 		const whereClause = this.buildWhereClauseForCheck();
+		if (whereClause === FILTER_PENDING) return undefined;
 
 		// Count measures for column estimation
 		const measuresCount = this.query.columns.filter((col) => col.type === 'measure').length;
@@ -1005,7 +1014,7 @@ export class Query<RowType extends AnyRowType = AnyRowType> {
 			return undefined;
 		}
 
-		const { sql, error } = generateSQLQuery(
+		const { sql, error, pending } = generateSQLQuery(
 			{
 				...this.query,
 				offset: undefined,
@@ -1019,6 +1028,7 @@ export class Query<RowType extends AnyRowType = AnyRowType> {
 			this.deps.connection.dialect
 		);
 
+		if (pending) return undefined;
 		if (error) {
 			logger.error({ err: error }, '[Query] Failed to generate nonPivotCheckQuery');
 			if (browser) posthog.capture('Query-nonPivotCheckQuery-failed', { error, query: this.query });
@@ -1032,7 +1042,7 @@ export class Query<RowType extends AnyRowType = AnyRowType> {
 	readonly paginationForcedQuery: string | undefined = $derived.by(() => {
 		if (!this.query || typeof this.query === 'string') return undefined;
 
-		const { sql } = generateSQLQuery(
+		const { sql, pending } = generateSQLQuery(
 			{
 				...this.query,
 				page_size: this.query.page_size ?? 10,
@@ -1045,7 +1055,7 @@ export class Query<RowType extends AnyRowType = AnyRowType> {
 			this.projectSettings.first_day_of_week,
 			this.deps.connection.dialect
 		);
-		return sql;
+		return pending ? undefined : sql;
 	});
 
 	// Memoized via $derived for the same reason as `dataQuery` above.
@@ -1058,7 +1068,7 @@ export class Query<RowType extends AnyRowType = AnyRowType> {
 			return this.dataQuery;
 		}
 
-		const { sql } = generateSQLQuery(
+		const { sql, pending } = generateSQLQuery(
 			{
 				...this.query,
 				limit: NON_PIVOT_ROW_LIMIT
@@ -1070,14 +1080,18 @@ export class Query<RowType extends AnyRowType = AnyRowType> {
 			this.deps.connection.dialect
 		);
 
-		return sql;
+		return pending ? undefined : sql;
 	});
 
 	get countQuery() {
 		if (!this.query) return undefined;
 		if (typeof this.query === 'string') return undefined;
 
-		const { sql: unpaginatedSql, error } = generateSQLQuery(
+		const {
+			sql: unpaginatedSql,
+			error,
+			pending
+		} = generateSQLQuery(
 			{
 				...this.query,
 				offset: undefined,
@@ -1090,10 +1104,11 @@ export class Query<RowType extends AnyRowType = AnyRowType> {
 			this.deps.connection.dialect
 		);
 
+		if (pending) return undefined;
 		if (error) {
 			logger.error({ err: error }, '[Query] Failed to generate countQuery');
 			if (browser) posthog.capture('Query-countQuery-failed', { error, query: this.query });
-			return;
+			return undefined;
 		}
 
 		// Alias the derived table: Redshift / older Postgres reject an unaliased

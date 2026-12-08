@@ -18,6 +18,10 @@
 	import { getProjectSettingsContext } from '../../../project-settings.context';
 	import { getAutoRefreshContext } from '../../../auto-refresh.context.svelte';
 	import { getMetricsCatalogContext } from '../../../metrics/metrics-catalog';
+	import {
+		createCrossFilterBinding,
+		withCrossFilterProps
+	} from '../../../cross-filter/cross-filter-binding.svelte';
 	import { sparklineSql, resolveSparklineSqlInputs, type SparklineSqlProps } from './sql';
 	import { stableQueries, componentSqlEnv } from '../../component-sql';
 
@@ -107,9 +111,19 @@
 		y: string | number | Date | null;
 	};
 
+	const crossFilter = createCrossFilterBinding({
+		enabled: () => props.cross_filter,
+		data: () => tableName,
+		connection: () => connection
+	});
+
 	const keepStable = stableQueries<SQLQueryConfig>();
 	const queries = $derived(
-		keepStable(hasValidationErrors ? [] : sparklineSql.queries(props, env, undefined))
+		keepStable(
+			hasValidationErrors
+				? []
+				: sparklineSql.queries(withCrossFilterProps(props, crossFilter), env, undefined)
+		)
 	);
 	const queryConfig = $derived(queries.find((q) => q.role === 'data')?.config);
 	const autoRefreshCtx = getAutoRefreshContext();

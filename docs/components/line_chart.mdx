@@ -246,6 +246,14 @@ keywords: ["line graph","line plot","time series","trend"]
   IDs of filters to apply to the query
 </ResponseField>
 
+<ResponseField name="cross_filter" type="boolean | string">
+  Enable cross-filtering: clicking a mark filters the other cross-filter components on the page and highlights the selection here. Use a string to scope to a named group, or false to opt out of a page-wide `cross_filter: true` frontmatter setting.
+</ResponseField>
+
+<ResponseField name="cross_filter_columns" type="array">
+  Which of this component's dimension columns a click selects when cross-filtering is on, e.g. `["state", "product"]`. Defaults to all of them — a table row selects on every dimension column, a stacked bar segment on its category and series. Does not enable cross-filtering by itself; use `cross_filter` or the page setting for that.
+</ResponseField>
+
 <ResponseField name="date_range" type="options group">
   Filter data to a time period. `date_range` is an OBJECT with `range` (the period) and optionally `date` (which column to filter on when the table has more than one). Shape: `date_range={ range="last 12 months" date="order_date" }`. `range` accepts predefined values (`last 7 days`, `month to date`), dynamic patterns (`Last 90 days`), custom windows (`2020-01-01 to 2023-03-01`), or partial ranges (`from 2020-01-01`, `until 2023-03-01`). Pass a plain string for `range` — the whole object is NOT a string.
 

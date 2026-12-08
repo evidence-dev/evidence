@@ -21,6 +21,8 @@
 	import { getCardContext, setCardContext } from './card-context.svelte';
 	import { getComponentClickToSourceContext } from '../../component-click-to-source.context.svelte';
 	import { normalizeSourceFile, readCallSiteStamp } from './call-site-stamp';
+	import { sourceComponentId as sourceComponentIdOf } from './component-id';
+	import { getRepeatContext, repeatScopeKey } from '../tags/repeat/repeat-context';
 	import { getPrintModeContext } from '../../print-mode.context';
 	import { getShowErrorsContext } from '../../show-errors.context';
 	import {
@@ -31,6 +33,7 @@
 	} from '../../shadcn/components/ui/context-menu';
 	import { sidepaneCollapsed } from '../../shims/sidepane-state';
 	import { logger } from '../../shims/logger';
+	import type { CrossFilterBinding } from '../../cross-filter/cross-filter-binding.svelte';
 	import { toast } from 'svelte-sonner';
 	type Props = {
 		schema: UserComponentSchemaWithComponentWrapper;
@@ -148,9 +151,10 @@
 	});
 
 	let customExportHandler = $state<(() => Promise<void>) | undefined>(undefined);
+	let crossFilter = $state.raw<CrossFilterBinding | undefined>(undefined);
 
 	setComponentWrapperContext({
-		getComponentId: () => componentId,
+		getComponentId: () => queryKey,
 		setError: (newError: string | undefined) => {
 			error = newError;
 		},
@@ -158,32 +162,47 @@
 			validationErrors?.some((err) => err.error.level !== 'warning') ?? false,
 		setCustomExportHandler: (handler: (() => Promise<void>) | undefined) => {
 			customExportHandler = handler;
+		},
+		setCrossFilter: (binding: CrossFilterBinding) => {
+			crossFilter = binding;
 		}
 	});
 
 	// Get query info context to access component query data
 	const queryInfoContext = getQueryInfoContext();
+	const repeatFilters = getRepeatContext()?.filters;
 	// Source-location-derived ID for deterministic matching between client and
 	// server, and to enable AI chat to match components by source position.
 	// Format: "[file::]line-character" from tag.location. Partials parse with
 	// their own source coordinates, so we prepend the partial file path when
 	// present to keep IDs unique across the document.
-	const sourceComponentId = $derived.by(() => {
-		if (!tag.location?.start) return null;
-		const { line, character = 0 } = tag.location.start;
-		const file = tag.location.file;
-		return file ? `${file}::${line}-${character}` : `${line}-${character}`;
-	});
+	const sourceComponentId = $derived(sourceComponentIdOf(tag));
 	// Synthetic wrappers (Markdoc-injected `row` / `conditional`) have no source
 	// location. Fall back to the runtime counter for internal use (map keys,
 	// context) but DON'T stamp them onto the DOM — they'd show up as useless
 	// entries in PDF outline / other tools that walk `[data-component-id]`.
 	const componentId = $derived(sourceComponentId ?? tag.id);
-	const queryInfo = $derived(queryInfoContext?.queryInfoMap.get(componentId));
+	// Every iteration of a repeat renders the same source tag, so the query
+	// registry (export, refresh state, the cross-filter empty state) needs a key
+	// per rendered component, not per source position.
+	const queryKey = $derived.by(() => {
+		const scope = repeatScopeKey([repeatFilters]);
+		return scope ? `${componentId}@${scope}` : componentId;
+	});
+	const queryInfo = $derived(queryInfoContext?.queryInfoMap.get(queryKey));
 	const isRefreshing = $derived(queryInfo?.query?.refreshing ?? false);
 
 	// Check if this component can have downloadable data (has a 'data' attribute in schema)
 	const hasData = $derived('data' in schema.attributes && queryInfo?.query.result?.rows?.length);
+
+	const emptyForSelection = $derived(
+		schema.category === 'chart' &&
+			crossFilter?.filtered === true &&
+			queryInfo !== undefined &&
+			!queryInfo.query.loading &&
+			!queryInfo.query.error &&
+			queryInfo.query.result?.rows?.length === 0
+	);
 
 	let downloadingData = $state(false);
 
@@ -485,6 +504,7 @@
 	data-component-id={sourceComponentId ?? undefined}
 	data-component-type={schema.render}
 	data-component-title={typeof props.title === 'string' && props.title ? props.title : undefined}
+	data-cross-filter={crossFilter?.active ? '' : undefined}
 	data-pdf-hidden={tag.attributes['data-pdf-hidden'] !== undefined ? '' : undefined}
 	onclick={handleComponentClick}
 	title={isEditRoute && clickToSourceContext && isModifierKeyHeld
@@ -548,6 +568,14 @@
 						{:else}
 							{@render children()}
 						{/if}
+					{/if}
+
+					{#if emptyForSelection && !displayError}
+						<div
+							class="text-muted-foreground pointer-events-none absolute inset-0 flex items-center justify-center text-sm"
+						>
+							No data for this selection
+						</div>
 					{/if}
 
 					{#if shouldShowRequiredProps}

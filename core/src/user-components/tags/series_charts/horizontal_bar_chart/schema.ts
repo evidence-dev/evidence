@@ -16,7 +16,9 @@ import {
 	validateFormatCode,
 	validateVariablesInComponent,
 	validateValueAxisType,
-	validateAxisMinMax
+	validateAxisMinMax,
+	crossFilterColumnsRequireCrossFilter,
+	crossFilterColumnsAreDimensions
 } from '../../../validators';
 import { ZodAttribute } from '../../../common/zod-attribute';
 import { z } from 'zod';
@@ -32,6 +34,8 @@ export const schema = {
 	keywords: ['horizontal bar graph', 'row chart'],
 	validate: and(
 		// Don't use comboChartSchema.validate - it checks date_grain against x, but horizontal bar uses y for categories
+		crossFilterColumnsRequireCrossFilter,
+		crossFilterColumnsAreDimensions(['y', 'series']),
 		tableExists('data'),
 		filtersExist('filters'),
 		validateSqlExpression('x', 'data', 'select'),

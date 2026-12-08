@@ -29,6 +29,10 @@
 	import { getAutoRefreshContext } from '../../../auto-refresh.context.svelte';
 	import { mergeEchartsOptions } from '../../common/echarts-options-attributes';
 	import { getElevatedChartTooltipCss } from '../../common/chart-tooltip-elevation';
+	import {
+		createCrossFilterBinding,
+		withCrossFilterProps
+	} from '../../../cross-filter/cross-filter-binding.svelte';
 
 	const localeContext = getLocaleContext();
 	const { t } = localeContext;
@@ -85,7 +89,8 @@
 	);
 	const { resolveText, resolveBoolean } = $derived(env.resolvers);
 
-	const series = $derived(resolveHistogramSqlInputs(props, env).series);
+	const sqlInputs = $derived(resolveHistogramSqlInputs(props, env));
+	const series = $derived(sqlInputs.series);
 	const title = $derived(resolveText(props.title) || '');
 	const subtitle = $derived(resolveText(props.subtitle) || '');
 	const info = $derived(resolveText(props.info) || '');
@@ -93,9 +98,21 @@
 	const info_link_title = $derived(resolveText(props.info_link_title) || '');
 	const legend = $derived(resolveBoolean(props.legend) ?? true);
 
+	const tableName = $derived(sqlInputs.tableName);
+
+	const crossFilter = createCrossFilterBinding({
+		enabled: () => props.cross_filter,
+		data: () => tableName,
+		connection: () => connection
+	});
+
 	const keepStable = stableQueries<string>();
 	const queries = $derived(
-		keepStable(hasValidationErrors ? [] : histogramSql.queries(props, env, undefined))
+		keepStable(
+			hasValidationErrors
+				? []
+				: histogramSql.queries(withCrossFilterProps(props, crossFilter), env, undefined)
+		)
 	);
 	const sql = $derived(queries.find((q) => q.role === 'data')?.config);
 	const autoRefreshCtx = getAutoRefreshContext();

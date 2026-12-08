@@ -41,6 +41,9 @@ export abstract class UserComponentModel<T extends GenericsShape = GenericsDefau
 	/** Project semantic-metrics catalog, used to compile a `metric=` reference. */
 	readonly metricsCatalog: MetricsCatalog | undefined;
 
+	/** Stable id shared with the component's wrapper; `undefined` for models created without a tag. */
+	readonly componentId: string | undefined;
+
 	readonly children: Child<T>[] = $state([]);
 
 	readonly query?: Query;
@@ -110,6 +113,8 @@ export abstract class UserComponentModel<T extends GenericsShape = GenericsDefau
 		this.deps = init.deps;
 
 		this.metricsCatalog = init.metricsCatalog;
+
+		this.componentId = init.componentId;
 	}
 
 	/**

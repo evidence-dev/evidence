@@ -69,6 +69,16 @@ export abstract class Filter<Value = any> {
 		return this.#value;
 	}
 
+	/**
+	 * Value written by author code (`evidence.filters.set`). Returns an error
+	 * message instead of assigning when the value is not acceptable; the base
+	 * class accepts anything, subclasses with a structured value validate.
+	 */
+	setFromScript(value: unknown): string | undefined {
+		this.value = value as Value | undefined;
+		return undefined;
+	}
+
 	set value(newValue: Value | undefined) {
 		this.#value = newValue;
 
@@ -234,6 +244,12 @@ export type FilterDeps = {
 	 * language switch relabels; `undefined` means English.
 	 */
 	language: MaybeGetter<string | null | undefined> | undefined;
+	/**
+	 * Whether a page may switch on cross-filtering (`cross_filter` frontmatter or attributes).
+	 * Absent means yes; Studio turns it off for organizations outside the rollout, which leaves
+	 * those attributes inert and the `?cross_filter=` URL parameter unread.
+	 */
+	crossFilter?: boolean;
 };
 
 export type FilterClass<

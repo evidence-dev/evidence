@@ -1,0 +1,170 @@
+---
+title: 'Cross-Filtering'
+description: 'Click a bar, slice, map area or table row to filter every other component on the page.'
+---
+
+Cross-filtering turns your charts into filters. When it is enabled, clicking a mark in one component — a bar, a pie slice, a map area, a heatmap cell, a table row — filters every other cross-filter component on the page to that value.
+
+A selection is a selection on a **field** (`state = New York`), not on the chart you happened to click. Every component that shows that field — the map you clicked, a pie by state, a bar chart by state and channel — keeps showing all of its marks and **highlights** the selected ones, and clicking any of them edits the same selection. Components that don't show the field — KPIs, tables, charts on other fields — are **filtered** to it. So you always keep the context you selected from, and two views of the same field never fight each other.
+
+This is the same interaction you get in Tableau and Power BI dashboards, and it works on any data source.
+
+## Turning it on
+
+### For a whole page
+
+Set `cross_filter: true` in the page's frontmatter. Every data component on the page participates.
+
+```markdown
+---
+title: Sales Overview
+cross_filter: true
+---
+
+{% bar_chart data="demo.orders" x="region" y="sum(sales)" /%}
+{% pie_chart data="demo.orders" category="category" value="sum(sales)" /%}
+{% big_value data="demo.orders" value="sum(sales)" fmt="usd" /%}
+{% table data="demo.orders" /%}
+```
+
+Components that should stay fixed can opt out with `cross_filter=false`:
+
+```jinja
+{% big_value data="demo.orders" value="sum(sales)" fmt="usd" cross_filter=false /%}
+```
+
+### For specific components
+
+Alternatively, leave the page setting off and add `cross_filter=true` to just the components that should participate.
+
+```jinja
+{% bar_chart data="demo.orders" x="region" y="sum(sales)" cross_filter=true /%}
+{% table data="demo.orders" cross_filter=true /%}
+```
+
+### Named groups
+
+Pass a string instead of `true` to put components in a named group. Components only filter others in the same group, so you can have independent cross-filter areas on one page.
+
+```jinja
+{% bar_chart data="demo.orders" x="region" y="sum(sales)" cross_filter="sales" /%}
+{% table data="demo.orders" cross_filter="sales" /%}
+
+{% bar_chart data="demo.returns" x="reason" y="count(*)" cross_filter="returns" /%}
+{% table data="demo.returns" cross_filter="returns" /%}
+```
+
+## Selecting
+
+- **Click** a mark to select it. Components showing that field highlight it; everything else filters to it.
+- **Cmd-click** on macOS, **Ctrl-click** on Windows and Linux, or **Shift-click** anywhere (a _modifier-click_ below) to add or remove marks from the selection. On macOS, Ctrl-click opens the context menu instead. Multiple values on one field are combined with `OR`; selections on different fields are combined with `AND`.
+- **Click the only selected mark again** to deselect it, or **click an empty part of the chart** (or the sea on a map) to clear the selections that chart shows. With several marks selected, a plain click replaces them with the clicked one; modifier-click a selected mark to remove just that one.
+- **Click a category axis label** to select the whole category — every stacked segment or grouped bar for that product, region, and so on. Modifier-click labels to select several categories.
+- **Click a legend entry** to select that series across the whole chart — one product's stack in a stacked bar over time, one line in a multi-series line chart. Modifier-click entries to select several. (Clicking a line between its points selects its series too.)
+- **Drag** across a chart with a date or numeric x axis to select a range (see below). Modifier-click a mark outside the range to stretch the range to it; the selection stays a single start and end.
+- On a **map with several layers**, the map counts as one chart: a click on any layer replaces whatever the map had selected, so clicking a point clears a selected area and clicking an area clears selected points. Modifier-click to combine selections from different layers; on a zoomable map use Cmd- or Ctrl-click, since Shift starts a box zoom. When a point layer and an area layer select on the same field, they share one selection.
+- Press **Escape**, or use the filters pill, to clear one or all selections.
+
+A cross-filter group holds at most **1,000 selected values**. Each field of a selected mark counts as one value, so a mark selected on `month` and `product` counts as two. A brushed range counts as one. When a modifier-click or a table selection would go past the limit, the extra values aren't added and a short notice says _Selections are limited to 1,000 values_.
+
+While anything is selected, a small **filters pill** floats at the bottom of the report — centred, or to the left of the report chat bar when that is shown. With one selection it shows that selection (`Category: Feminine, Masculine ×`, or `Category: 3 values ×` once the list gets long); with several it shows the count (`2 filters ×`). Hover it to see each selection with its own clear control, click it to keep that list open, or use its `×` to clear everything. Selections in a [named group](#named-groups) are prefixed with the group name. It stays in place as you scroll and never overlaps a page's [`filter_bar`](/components/filter_bar).
+
+A PDF of a cross-filtered page has no pill; it starts with a `Filtered by:` line listing the selections instead.
+
+Selections are stored in the page URL, so a cross-filtered view can be bookmarked or shared, and it survives a reload.
+
+### Brush selection
+
+On `bar_chart`, `line_chart`, `area_chart`, `scatter_chart`, `bubble_chart` and `combo_chart` with a **date or numeric x axis**, the cursor becomes a crosshair over the plot and dragging horizontally selects a range instead of a single mark. The drag has to start inside the plot area (not on the axis labels), and it replaces the component's previous selection.
+
+The selected range stays on the chart as a shaded **window** — snapped to the marks it covers — and appears on every other chart that plots the same field. Drag the window to move it, drag its edges to resize it, or modifier-click a mark outside it to stretch it; clicking empty plot space or pressing Escape removes it.
+
+- On a **date axis** the brush becomes a date range. When the chart has a `date_grain`, or every plotted date already starts a bucket (for example a query that groups by month), the range snaps to whole buckets — brushing three monthly bars filters other components to those three full months, including components that query raw timestamps.
+- On a **numeric axis** (a scatter plot's `x`) the brush becomes a numeric range spanning the covered points. The pill rounds its ends to the size of the range (`12 – 99`, `0.12 – 0.88`); the filter itself uses the exact values.
+- On a **scatter plot of raw values** (`y` is a column, not an aggregate) the drag draws a **box**: an `x` range and a `y` range together, so you can lasso a cluster of points. The box means exactly what you drew — drag it to move it or its edges to resize it, and it stays put; a box over empty space is simply an empty selection you can move onto the points you want. Each range is its own selection, so other charts that show one of the two fields highlight that range and are filtered by the other. A scatter with an aggregated `y` (`sum(...)`) brushes horizontally, since there is no row-level value to filter on.
+
+On line and area charts the selected stretch of the line keeps its colour and the rest of the line fades, so the selection reads as a band along the axis.
+
+Charts on a **category axis** (products, regions, `horizontal_bar_chart`, …) are click-to-select: click one bar, modifier-click to add more.
+
+While a chart supports brush selection, drag-to-zoom (`chart_options.zoom`) is turned off on that chart so the drag gesture is unambiguous. Set `cross_filter=false` on a chart to keep zooming there.
+
+### On touch screens
+
+On a phone or tablet, a chart that supports brush selection reads one-finger gestures like this:
+
+- **Tap** a mark to select it.
+- **Swipe up or down** to scroll the page. The chart doesn't react.
+- **Drag sideways** to brush a range.
+- **Press and hold** still for about 0.4 seconds to see the tooltip under your finger. Keep your finger down and move it to scrub through the values, without brushing or scrolling. Lifting your finger hides the tooltip and selects nothing.
+
+## Which components participate
+
+Any component that queries data can be filtered. These can also be clicked to make a selection:
+
+| Component                                                                               | Selects on                                                                                     |
+| --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `bar_chart`, `line_chart`, `area_chart`, `scatter_chart`, `bubble_chart`, `combo_chart` | `x` (and `series` when set)                                                                    |
+| `horizontal_bar_chart`                                                                  | `y` (and `series` when set)                                                                    |
+| `pie_chart`                                                                             | `category`                                                                                     |
+| `funnel_chart`                                                                          | `category`                                                                                     |
+| `treemap`                                                                               | `category` (and `group` when set)                                                              |
+| `heatmap`                                                                               | `x` and `y`                                                                                    |
+| `calendar_heatmap`                                                                      | `date`                                                                                         |
+| `table`                                                                                 | the table's dimension columns (or, for a plain table, every column that can be matched exactly) — see `cross_filter_columns` |
+| `area_layer` (map)                                                                      | `area_id`                                                                                      |
+| `point_layer` (map)                                                                     | `point_title`                                                                                  |
+
+Consume-only components — `big_value`, `value`, `delta`, `sparkline`, `progress_bars`, `heat_grid`, `histogram`, `dimension_grid`, `radar_chart`, `polar_chart`, `sankey_chart`, `chord_chart`, `candlestick`, `waterfall_chart`, `custom_echart` and the map `heatmap_layer` — filter on other components' selections but have no marks of their own to click. A chart's dynamic `reference_line`, `reference_point` and `reference_area` (those with their own `data`) are filtered the same way as the chart, so an average line follows the selection.
+
+`download` is consume-only too: when it participates, the file it exports applies the current selections. If a selection is still resolving when you click, the export waits for it rather than exporting unfiltered rows. A table's built-in download button exports the rows the table is showing, so it reflects the selection as well.
+
+`image`, `repeat` and `if` don't take part: the `repeat` list and the `if` condition apply only their own `filters`, so a selection never adds or removes iterations or flips the condition. Components _inside_ them do take part, as do components in a [partial](/core-concepts/partials). Each copy — every iteration of a repeated chart, a partial included twice — participates on its own, and when one copy goes away (the `if` condition turns false, an iteration drops out of the list) the copies still on the page keep selecting and filtering as before.
+
+Components take part through the page setting or their `cross_filter` attribute, not through `filters`. Listing `cross_filter` (or `cross_filter:<group>`) in a component's `filters` has no effect, and the editor warns about it.
+
+Scripted blocks (`html`, `custom_map`) don't take part yet: `evidence.query()` returns the named query's rows unfiltered, and `cross_filter` is not an attribute on them. Their scripts can observe the current selections through `evidence.filters` (the filter id is `cross_filter`, or `cross_filter:<group>`), and those ids are reserved — `evidence.filters.create` refuses them.
+
+### Choosing what a click selects
+
+`cross_filter` decides _which components take part_ (and in which group). `cross_filter_columns` is a separate, optional setting for components whose marks span several fields — a table row, a stacked bar segment — and decides _which of those fields a click on that component selects_. It never turns cross-filtering on or off; the component still needs to participate through the page setting or `cross_filter` (the editor warns if it doesn't).
+
+By default such a mark selects on all of its fields: a row in a `state, product, sum(revenue)` table selects `state` and `product` (aggregates are never part of a selection; a plain `select *` table selects on every column except floats, decimals and sub-second timestamps, whose displayed values can't be matched exactly; a table made only of such columns doesn't select on click unless `cross_filter_columns` names one). Use `cross_filter_columns` to narrow that to what a click should mean:
+
+```markdown
+{% table data="orders" cross_filter_columns=["state"] /%}
+{% bar_chart data="orders" x="month" y="sum(revenue)" series="product" cross_filter_columns=["product"] /%}
+```
+
+With the first, clicking a row selects its state; with the second, clicking any segment selects its product rather than that product in that month. Charts rarely need this — the axis label and legend already select a single field — so in practice it's a table setting.
+
+### Highlight or filter?
+
+A component **highlights** a selection when it shows every field the selection is on: a `product` selection lights up the matching segments of a `product × channel` chart, a `state` selection lights up a state on the map and a slice on a pie by state. A component is **filtered** by a selection it can't fully show — a `(product, channel)` segment filters a chart that only has `product`, and every selection filters KPIs. Tables only highlight their own row shape and are otherwise filtered, since a detail table is what you filter _down to_.
+
+## How the filter is applied
+
+A selection is applied to another component's query as a `WHERE` predicate on the selected column. Evidence resolves the column against the consuming component's own query, so it works across components that use different `data` sources as long as they share the column name (for example `region` in both `orders` and `returns`).
+
+A brushed range is applied as `column >= start AND column < end` (or `<= end` when the range isn't snapped to date buckets). If the consuming component doesn't have the selected column, the selection is skipped for that component rather than breaking its query. When two components select on the same aggregation expression (for example `date_trunc('month', order_date)`), Evidence reuses the expression rather than the alias, so date grains and calculated dimensions filter correctly too.
+
+Cross-filter selections combine with your existing [filter components](/components/filter_bar), `where` clauses and `date_range` settings — they add to those constraints rather than replacing them.
+
+When a selection leaves a chart or table with no rows — two selections that never occur together, or a box brushed over empty space — it keeps its size and shows "No data for this selection" instead of a blank chart. Clear the selection from the filters pill or press Escape.
+
+Cross-filtering also composes with `connect_group`, which links charts' tooltips and axis pointers for hover. The two are independent: `connect_group` is about hovering, cross-filtering about selecting. Charts in a connect group usually share their x field, so a brush on one highlights the same span on the others and a modifier-click on either extends the shared range.
+
+## Selections in the URL
+
+Like every other input, cross-filter selections live in the page URL so a filtered view can be bookmarked, shared, exported to PDF, and carried along when you navigate to another page of the report. Input components use their `id` as the parameter name (`?region=West`); cross-filtering uses `cross_filter` (or `cross_filter:sales` for a named group) and stores the selection as JSON, in the same way `dimension_grid` and `table_filter` do:
+
+```
+?cross_filter=[{"data":"orders","columns":[{"name":"region"}],"tuples":[["West"],["East"]]}]
+```
+
+- `columns` are the fields selected on and `tuples` the selected marks — a brushed range is stored as `{"range":{"from":…,"to":…}}` instead, always just two bounds however many marks it covers. Nothing identifies the component that made the selection: a selection belongs to its fields, so a link keeps working after the page is edited and when it's carried to another page.
+- Dates are stored as `YYYY-MM-DD` and numbers as numbers; a `grain` (`day`, `month`, …) says which bucket a date axis was plotted at so the selection bar can read `Feb 2024`. Nothing presentational is stored.
+- The parameter only appears once you have selected something, and disappears when you clear the selection. It is updated in place, like an input's URL state, so selections don't add browser history entries: Back leaves the report, and Forward (or returning to the page later) brings the selection back. Malformed values are ignored, and column names are only ever used when the receiving component's query or catalog knows them.
+- A link carrying more than the 1,000-value limit applies only the first 1,000 values and shows the same notice as a selection that hits the limit. The rest are never queried, but the link itself is left as it came so it can be shared on.
+- A selection that no component on the current page can apply — carried from a page with fields this one doesn't have, or a link naming a column that no longer exists — has no effect and is left out of the filters pill. It stays in the URL, so it applies again on pages that do have the field; clearing everything from the pill removes it too.
+- Values are not checked against column types. A hand-edited value of the wrong type (for example `abc` for a numeric column) fails the queries it filters: the editor shows the warehouse error on each component, while a published page renders them empty, as it does for any failed query. Clear that selection from the filters pill or press Escape to recover.

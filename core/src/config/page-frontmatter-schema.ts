@@ -141,6 +141,12 @@ export const projectRootPageFrontmatterSchema = z.object({
 		.optional()
 		.catch(undefined)
 		.describe('Auto-refresh interval in seconds (0 disables auto-refresh).'),
+	cross_filter: z
+		.preprocess(parseFrontmatterBoolean, z.boolean().optional())
+		.catch(undefined)
+		.describe(
+			'Enable cross-filtering for every data component on the page: clicking a chart mark, map area or table row filters the other components. Individual components can opt out with `cross_filter=false`.'
+		),
 	down_is_good: z
 		.preprocess(parseFrontmatterBoolean, z.boolean().optional())
 		.describe('Whether downward delta trends are considered positive by default on this page.'),

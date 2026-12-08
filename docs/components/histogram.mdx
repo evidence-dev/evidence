@@ -75,6 +75,10 @@ chart_options={
   IDs of filters to apply to the query
 </ResponseField>
 
+<ResponseField name="cross_filter" type="boolean | string">
+  Enable cross-filtering: clicking a mark filters the other cross-filter components on the page and highlights the selection here. Use a string to scope to a named group, or false to opt out of a page-wide `cross_filter: true` frontmatter setting.
+</ResponseField>
+
 <ResponseField name="title" type="string">
   Title to display above the histogram
 </ResponseField>

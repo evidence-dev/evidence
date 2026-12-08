@@ -33,6 +33,16 @@
 		renderTooltipExtras
 	} from '../../common/tooltip-fields';
 	import { getMetricsCatalogContext } from '../../../metrics/metrics-catalog';
+	import {
+		createCrossFilterBinding,
+		isMultiSelectEvent,
+		withCrossFilterProps
+	} from '../../../cross-filter/cross-filter-binding.svelte';
+	import {
+		crossFilterDimOpacity,
+		fadeCrossFilterHighlight
+	} from '../echarts/cross-filter-highlight';
+	import type { ECElementEvent } from 'echarts';
 
 	const localeContext = getLocaleContext();
 	const formatValue = $derived(localeContext.formatValue);
@@ -120,9 +130,44 @@
 	const groupColumn = $derived(groupProcessed?.alias ?? null);
 	const valueColumn = $derived(valueProcessed.alias);
 
+	// Leaves select on (group, category) when grouped so a category repeated
+	// across groups isn't conflated; group bands themselves aren't selectable.
+	const crossFilter = createCrossFilterBinding({
+		enabled: () => props.cross_filter,
+		selectColumns: () => props.cross_filter_columns,
+		data: () => sqlInputs.tableName,
+		connection: () => connection,
+		columns: () => {
+			if (!resolvedCategory) return [];
+			const columns = [{ alias: categoryProcessed.alias, sql: categoryProcessed.sqlWithoutAlias }];
+			if (groupProcessed) {
+				columns.unshift({ alias: groupProcessed.alias, sql: groupProcessed.sqlWithoutAlias });
+			}
+			return columns;
+		},
+		resultColumns: () => query.result?.columns
+	});
+	$effect(() => crossFilter.register());
+
+	function handleSeriesClick(params: ECElementEvent) {
+		const row = (params.data as { row?: DataPoint } | undefined)?.row;
+		if (!row) return;
+		crossFilter.toggle(row as Record<string, unknown>, {
+			multi: isMultiSelectEvent(params.event?.event)
+		});
+	}
+
+	function handleBlankClick() {
+		if (crossFilter.hasPeerSelection) crossFilter.clear();
+	}
+
 	const keepStable = stableQueries<SQLQueryConfig>();
 	const queries = $derived(
-		keepStable(hasValidationErrors ? [] : treemapSql.queries(props, env, undefined))
+		keepStable(
+			hasValidationErrors
+				? []
+				: treemapSql.queries(withCrossFilterProps(props, crossFilter), env, undefined)
+		)
 	);
 	const queryConfig = $derived(queries.find((q) => q.role === 'data')?.config);
 	const autoRefreshCtx = getAutoRefreshContext();
@@ -155,15 +200,25 @@
 	const treemapData = $derived.by(() => {
 		const rawData = data as DataPoint[];
 		const tooltipFields = processedTooltip.fields;
+		const dimUnselected = crossFilter.hasPeerSelection;
 
 		const buildLeaf = (row: DataPoint) => {
 			const name = String(row[categoryColumn] ?? 'null');
 			const seriesColor = series_colors?.[name];
 			const extras = extractTooltipExtras(row, tooltipFields);
+			const dimmed = dimUnselected && !crossFilter.isSelected(row as Record<string, unknown>);
+			const itemStyle =
+				seriesColor || dimmed
+					? {
+							...(seriesColor && { color: seriesColor }),
+							...(dimmed && { opacity: crossFilterDimOpacity() })
+						}
+					: undefined;
 			return {
 				name,
 				value: Number(row[valueColumn]) || 0,
-				...(seriesColor && { itemStyle: { color: seriesColor } }),
+				row,
+				...(itemStyle && { itemStyle }),
 				...(extras && { extras })
 			};
 		};
@@ -306,6 +361,9 @@
 			class={cn('h-full w-full flex-1', !height && 'min-h-[215px]')}
 			options={stableOptions}
 			group={props.connect_group}
+			onSeriesClick={crossFilter.canSelect ? handleSeriesClick : undefined}
+			onBlankClick={crossFilter.canSelect ? handleBlankClick : undefined}
+			onOptionsApplied={crossFilter.active ? fadeCrossFilterHighlight : undefined}
 		/>
 
 		<div class="absolute top-2 right-2">

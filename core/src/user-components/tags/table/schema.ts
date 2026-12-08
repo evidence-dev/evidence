@@ -10,7 +10,9 @@ import {
 	validateEmptyAttributes,
 	validateNumberRange,
 	filtersExist,
-	validateVariablesInComponent
+	validateVariablesInComponent,
+	crossFilterColumnsRequireCrossFilter,
+	crossFilterColumnsAreDimensions
 } from '../../validators';
 import type { Validator } from '../../validators/types';
 import { isValidationContext } from '../../validators/types';
@@ -18,6 +20,10 @@ import type { Node } from '@markdoc/markdoc';
 import { DATE_RANGE_ATTRIBUTE } from '../../common/date-options';
 import { SQL_OPTIONS, REFRESH_INTERVAL_ATTRIBUTE } from '../../common/sql-options';
 import { WIDTH_ATTRIBUTE } from '../../common/width-attribute';
+import {
+	CROSS_FILTER_ATTRIBUTE,
+	CROSS_FILTER_COLUMNS_ATTRIBUTE
+} from '../../../cross-filter/cross-filter-attribute';
 
 /** True when the table has a `{% measure metric="..." /%}` child (its base is derived from the metric). */
 const hasMetricMeasureChild = (node: Node): boolean =>
@@ -61,6 +67,8 @@ const attributes = {
 	},
 	...DATE_RANGE_ATTRIBUTE,
 	...SQL_OPTIONS,
+	...CROSS_FILTER_ATTRIBUTE,
+	...CROSS_FILTER_COLUMNS_ATTRIBUTE,
 	title: {
 		type: String,
 		required: false,
@@ -319,6 +327,8 @@ export const schema = {
 	category: 'table',
 	selfClosing: false,
 	validate: and(
+		crossFilterColumnsRequireCrossFilter,
+		crossFilterColumnsAreDimensions(['dimensions', 'measures', 'value']),
 		validSource,
 		// These no-op when `data` is absent (metric-measure mode), so they don't
 		// need gating: `tableExists` skips an empty name and `validateSqlExpression`

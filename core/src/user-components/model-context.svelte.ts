@@ -10,6 +10,7 @@ import { connectionErrorFor } from '../connection/enforcement';
 import { connectionForAttributes } from './common/connection-for-attributes';
 import { getPageFiltersContext } from '../page-filters-context';
 import { getInlineQueriesContext } from './common/inline-queries';
+import { tryGetInlineQueryMetadata } from '../metadata/inline-query-metadata.svelte';
 import { getMetricsCatalogContext } from '../metrics/metrics-catalog';
 import type { QueryDependencies } from '../Query.svelte';
 import { getRepeatContext } from './tags/repeat/repeat-context';
@@ -27,13 +28,14 @@ export const setupModelContext = <
 	tagId: string,
 	attributesGetter: () => Attributes,
 	validationErrorsGetter: () => ValidateError[],
-	ModelClass: Model
+	ModelClass: Model,
+	componentId: string = tagId
 ): void => {
 	try {
-		void tagId;
 		const repeatFilters = getRepeatContext()?.filters;
 		const pageFilters = getPageFiltersContext();
 		const inlineQueries = getInlineQueriesContext();
+		const inlineQueryMetadata = tryGetInlineQueryMetadata();
 		const metricsCatalog = getMetricsCatalogContext();
 		const getProjectSettings = getProjectSettingsContext();
 		const autoRefresh = getAutoRefreshContext();
@@ -52,6 +54,7 @@ export const setupModelContext = <
 			},
 			filterContexts: [repeatFilters, pageFilters],
 			inlineQueries,
+			inlineQueryMetadata,
 			projectSettings: getProjectSettings,
 			defaultRefreshInterval: autoRefresh ? () => autoRefresh.intervalSeconds : undefined,
 			connectionError: () => connectionErrorFor(targetConnection, inlineQueries),
@@ -67,7 +70,8 @@ export const setupModelContext = <
 			validationErrors: validationErrorsGetter,
 			parent,
 			deps,
-			metricsCatalog
+			metricsCatalog,
+			componentId
 		}) as UserComponentModel;
 
 		if (parent) {

@@ -39,6 +39,16 @@
 	} from '../../common/tooltip-fields';
 	import { resolveDeprecatedAttribute } from '../../common/resolve-deprecated-attribute';
 	import { getMetricsCatalogContext } from '../../../metrics/metrics-catalog';
+	import {
+		createCrossFilterBinding,
+		isMultiSelectEvent,
+		withCrossFilterProps
+	} from '../../../cross-filter/cross-filter-binding.svelte';
+	import {
+		crossFilterDimOpacity,
+		fadeCrossFilterHighlight
+	} from '../echarts/cross-filter-highlight';
+	import type { ECElementEvent } from 'echarts';
 
 	const localeContext = getLocaleContext();
 	const formatValue = $derived(localeContext.formatValue);
@@ -171,9 +181,35 @@
 	const valueColumn = $derived.by(() => valueProcessed.alias);
 	const colorColumn = $derived.by(() => conditionalColorsProcessed?.alias);
 
+	const crossFilter = createCrossFilterBinding({
+		enabled: () => props.cross_filter,
+		data: () => sqlInputs.tableName,
+		connection: () => connection,
+		columns: () =>
+			resolvedDate ? [{ alias: dateProcessed.alias, sql: dateProcessed.sqlWithoutAlias }] : [],
+		resultColumns: () => query.result?.columns
+	});
+	$effect(() => crossFilter.register());
+
+	function handleSeriesClick(params: ECElementEvent) {
+		const row = (params.data as { row?: DataPoint } | undefined)?.row;
+		if (!row) return;
+		crossFilter.toggle(row as Record<string, unknown>, {
+			multi: isMultiSelectEvent(params.event?.event)
+		});
+	}
+
+	function handleBlankClick() {
+		if (crossFilter.hasPeerSelection) crossFilter.clear();
+	}
+
 	const keepStable = stableQueries<SQLQueryConfig>();
 	const queries = $derived(
-		keepStable(hasValidationErrors ? [] : calendarHeatmapSql.queries(props, env, undefined))
+		keepStable(
+			hasValidationErrors
+				? []
+				: calendarHeatmapSql.queries(withCrossFilterProps(props, crossFilter), env, undefined)
+		)
 	);
 	const queryConfig = $derived(queries.find((q) => q.role === 'data')?.config);
 	const autoRefreshCtx = getAutoRefreshContext();
@@ -226,11 +262,14 @@
 
 		const tooltipFields = processedTooltip.fields;
 		const hasExtras = tooltipFields.length > 0;
+		const selectable = crossFilter.canSelect;
+		const dimUnselected = crossFilter.hasPeerSelection;
 
-		if (hasColors || hasExtras) {
+		if (hasColors || hasExtras || selectable) {
 			// Use object format with itemStyle for conditional colors and/or
-			// extras for tooltip_fields. ECharts happily accepts extra keys
-			// on data items and hands the whole item back on `params.data`.
+			// extras for tooltip_fields (and the source row for cross-filter
+			// clicks). ECharts happily accepts extra keys on data items and
+			// hands the whole item back on `params.data`.
 			const transformedData = data
 				.map((row: DataPoint) => {
 					const dateStr = row[dateColumn];
@@ -240,9 +279,18 @@
 					const val = Number(row[valueColumn]) || 0;
 					const color = colorColumn && row[colorColumn] ? String(row[colorColumn]) : undefined;
 					const extras = extractTooltipExtras(row, tooltipFields);
+					const dimmed = dimUnselected && !crossFilter.isSelected(row as Record<string, unknown>);
+					const itemStyle =
+						color || dimmed
+							? {
+									...(color && { color }),
+									...(dimmed && { opacity: crossFilterDimOpacity() })
+								}
+							: undefined;
 					return {
 						value: [date.toISOString().split('T')[0], val] as [string, number],
-						...(color ? { itemStyle: { color } } : {}),
+						...(selectable ? { row } : {}),
+						...(itemStyle ? { itemStyle } : {}),
 						...(extras ? { extras } : {})
 					};
 				})
@@ -548,6 +596,9 @@
 				class={cn('h-full w-full')}
 				options={stableOptions}
 				group={props.connect_group}
+				onSeriesClick={crossFilter.canSelect ? handleSeriesClick : undefined}
+				onBlankClick={crossFilter.canSelect ? handleBlankClick : undefined}
+				onOptionsApplied={crossFilter.active ? fadeCrossFilterHighlight : undefined}
 			/>
 		</div>
 

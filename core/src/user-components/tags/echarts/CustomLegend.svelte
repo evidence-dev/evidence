@@ -25,12 +25,23 @@
 		chartInstance,
 		legendMode = 'series',
 		interactive = true,
-		customLegendData
+		customLegendData,
+		onSelect,
+		isSelected,
+		hasSelection = false
 	} = $props<{
 		chartInstance?: ECharts;
 		legendMode?: 'series' | 'datapoints' | 'custom';
 		interactive?: boolean;
 		customLegendData?: Array<{ name: string; color: string }>;
+		/**
+		 * Cross-filter mode: a click selects the series (Power BI / Tableau legend
+		 * click) instead of hiding it. `isSelected`/`hasSelection` drive the
+		 * dimming so the legend mirrors the chart's highlight.
+		 */
+		onSelect?: (name: string, event: MouseEvent) => void;
+		isSelected?: (name: string) => boolean;
+		hasSelection?: boolean;
 	}>();
 
 	let series = $state<
@@ -175,6 +186,10 @@
 
 	function toggleSeries(name: string, event: MouseEvent) {
 		if (!chartInstance || !interactive) return;
+		if (onSelect) {
+			onSelect(name, event);
+			return;
+		}
 
 		if (event.ctrlKey || event.metaKey) {
 			// Exclusive selection with Ctrl/Cmd key
@@ -248,7 +263,8 @@
 						class="text-muted-foreground flex items-center rounded px-2 py-1 text-xs transition-all duration-200 {interactive
 							? 'hover:bg-accent'
 							: 'cursor-default'}"
-						class:opacity-50={!visible && interactive}
+						class:opacity-50={interactive &&
+							(onSelect ? hasSelection && !isSelected?.(name) : !visible)}
 						onclick={(e: MouseEvent) => toggleSeries(name, e)}
 					>
 						{#if shape === 'line'}

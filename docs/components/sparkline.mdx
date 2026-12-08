@@ -115,6 +115,10 @@ keywords: ["inline chart","micro chart","mini chart"]
   IDs of filters to apply to the query
 </ResponseField>
 
+<ResponseField name="cross_filter" type="boolean | string">
+  Enable cross-filtering: clicking a mark filters the other cross-filter components on the page and highlights the selection here. Use a string to scope to a named group, or false to opt out of a page-wide `cross_filter: true` frontmatter setting.
+</ResponseField>
+
 <ResponseField name="where" type="string">
   Custom SQL WHERE condition to apply to the query. For date filters, use date_range instead.
 </ResponseField>

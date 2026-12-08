@@ -35,6 +35,10 @@
 	import { createResolvers } from '../../common/use-variable-processing';
 	import { getProjectSettingsContext } from '../../../project-settings.context';
 	import { getAutoRefreshContext } from '../../../auto-refresh.context.svelte';
+	import {
+		createCrossFilterBinding,
+		withCrossFilterProps
+	} from '../../../cross-filter/cross-filter-binding.svelte';
 	import { getLocaleContext } from '../../../locale/locale.context.svelte';
 
 	const { getComponentId, setError, hasBlockingErrors } = getComponentWrapperContext();
@@ -140,9 +144,19 @@
 	const info = $derived(resolveText(props.info) ?? '');
 	const info_link = $derived(resolveText(props.info_link) ?? '');
 	const info_link_title = $derived(resolveText(props.info_link_title) ?? '');
+	const crossFilter = createCrossFilterBinding({
+		enabled: () => props.cross_filter,
+		data: () => resolveText(props.data),
+		connection: () => connection
+	});
+
 	const keepStable = stableQueries<SQLQueryConfig>();
 	const queries = $derived(
-		keepStable(hasValidationErrors ? [] : customEchartSql.queries(props, env, undefined))
+		keepStable(
+			hasValidationErrors
+				? []
+				: customEchartSql.queries(withCrossFilterProps(props, crossFilter), env, undefined)
+		)
 	);
 	const queryConfig = $derived(queries.find((q) => q.role === 'data')?.config);
 

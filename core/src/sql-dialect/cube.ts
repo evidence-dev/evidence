@@ -52,6 +52,11 @@ export class CubeDialect extends PostgresDialect {
 		return `CAST('${isoDate}' AS TIMESTAMP)`;
 	}
 
+	// Cube's SQL API works in UTC, so plain literals already match.
+	timestampKind(): undefined {
+		return undefined;
+	}
+
 	caseInsensitiveLike(column: string, pattern: string): string {
 		// Cube's SQL API documents LIKE but not ILIKE; fold both sides to lower case.
 		return `LOWER(${column}) LIKE LOWER('${pattern}')`;

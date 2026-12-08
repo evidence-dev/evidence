@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+	FILTER_PENDING,
 	generateSQLQuery,
 	normalizeWhitespace,
 	processFilterIds,
@@ -551,6 +552,91 @@ describe('processFilterIds', () => {
 	it('joins resolved SQL with AND', () => {
 		const ctx = makeFilters({ a: "country = 'US'", b: 'amount > 0' });
 		expect(processFilterIds(['a', 'b'], [ctx], dialect)).toBe("country = 'US' AND amount > 0");
+	});
+
+	it('is byte-for-byte equivalent to the pre-cross-filter implementation for every input existing pages send', () => {
+		// main's processFilterIds, verbatim, as the oracle.
+		const legacy = (
+			filterIds: unknown[] = [],
+			contexts: (Filters | undefined)[] = [],
+			d: ClickHouseDialect
+		): string | undefined => {
+			if (!filterIds) return undefined;
+			const sqls = filterIds
+				.filter((id): id is string => typeof id === 'string')
+				.map((id) => {
+					const filterContext = contexts.find((filterContext) => filterContext?.has(id));
+					return filterContext?.get(id)?.predicateSql(d);
+				})
+				.filter((sql): sql is string => Boolean(sql));
+			return sqls.length > 0 ? sqls.join(' AND ') : undefined;
+		};
+
+		// Deterministic PRNG so a failure reproduces.
+		let seed = 0x2f6e2b1;
+		const rand = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32;
+		const pick = <T>(xs: T[]) => xs[Math.floor(rand() * xs.length)];
+		const ids = ['a', 'b', 'c', 'd', 'missing', 'empty'];
+		const predicates = ["country = 'US'", 'amount > 0', 'x IS NULL', "name = 'O''Brien'"];
+
+		for (let trial = 0; trial < 2000; trial++) {
+			// 0–3 contexts, each knowing a random subset of ids; 'empty' renders '' (falsy).
+			const contexts: (Filters | undefined)[] = [];
+			const nContexts = Math.floor(rand() * 4);
+			for (let c = 0; c < nContexts; c++) {
+				if (rand() < 0.15) {
+					contexts.push(undefined);
+					continue;
+				}
+				const entries: Record<string, string> = {};
+				for (const id of ids)
+					if (rand() < 0.5) entries[id] = id === 'empty' ? '' : pick(predicates);
+				contexts.push(makeFilters(entries));
+			}
+			// 0–6 entries: mostly ids, plus the non-string junk main also ignores.
+			const n = Math.floor(rand() * 7);
+			const filterIds: unknown[] = [];
+			for (let i = 0; i < n; i++) {
+				const r = rand();
+				filterIds.push(
+					r < 0.8 ? pick(ids) : r < 0.9 ? 42 : r < 0.95 ? null : { not: 'a predicate' }
+				);
+			}
+			const args = [filterIds, contexts, dialect] as const;
+			expect(processFilterIds(...args), JSON.stringify({ filterIds, trial })).toBe(legacy(...args));
+		}
+		// And the degenerate calls main's callers make.
+		expect(processFilterIds(undefined as unknown as unknown[], [], dialect)).toBe(
+			legacy(undefined as unknown as unknown[], [], dialect)
+		);
+		expect(processFilterIds([], [], dialect)).toBe(legacy([], [], dialect));
+	});
+
+	it('reports pending as a whole when any inline predicate is still waiting on metadata', () => {
+		const ctx = makeFilters({ a: "country = 'US'" });
+		const pending = { predicateSql: () => FILTER_PENDING };
+		const ready = { predicateSql: () => 'amount > 0' };
+		expect(processFilterIds(['a', pending], [ctx], dialect)).toBe(FILTER_PENDING);
+		expect(processFilterIds(['a', ready], [ctx], dialect)).toBe("country = 'US' AND amount > 0");
+	});
+
+	it('generateSQLQuery yields a pending result, not SQL or an error, while a filter waits', () => {
+		const ctx = makeFilters({});
+		const pending = { predicateSql: () => FILTER_PENDING };
+		const result = generateSQLQuery(
+			{
+				tableExpressionName: 'orders',
+				columns: [processColumnExpression({ value: 'sum(revenue)' }, dialect)],
+				filterIds: [pending]
+			},
+			[ctx],
+			undefined,
+			undefined,
+			'sunday',
+			dialect
+		);
+		expect(result.pending).toBe(true);
+		expect(result.error).toBeUndefined();
 	});
 
 	it('skips ids that do not match any context', () => {

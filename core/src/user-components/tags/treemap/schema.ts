@@ -2,6 +2,10 @@ import type { UserComponentSchema } from '../../types';
 import { DATE_RANGE_ATTRIBUTE } from '../../common/date-options';
 import { SQL_OPTIONS, REFRESH_INTERVAL_ATTRIBUTE } from '../../common/sql-options';
 import {
+	CROSS_FILTER_ATTRIBUTE,
+	CROSS_FILTER_COLUMNS_ATTRIBUTE
+} from '../../../cross-filter/cross-filter-attribute';
+import {
 	and,
 	filtersExist,
 	tableExists,
@@ -13,7 +17,9 @@ import {
 	validateFormatCode,
 	validateEmptyAttributes,
 	validateVariablesInComponent,
-	metricExists
+	metricExists,
+	crossFilterColumnsRequireCrossFilter,
+	crossFilterColumnsAreDimensions
 } from '../../validators';
 import { ifCondition } from '../../validators/ifCondition';
 import { WIDTH_ATTRIBUTE } from '../../common/width-attribute';
@@ -58,6 +64,8 @@ const attributes = {
 		suggestionType: 'filter',
 		affectsQuery: true
 	},
+	...CROSS_FILTER_ATTRIBUTE,
+	...CROSS_FILTER_COLUMNS_ATTRIBUTE,
 	...DATE_RANGE_ATTRIBUTE,
 	category: {
 		type: String,
@@ -131,6 +139,8 @@ export const schema = {
 	category: 'chart',
 	dataSources,
 	validate: and(
+		crossFilterColumnsRequireCrossFilter,
+		crossFilterColumnsAreDimensions(['category', 'group']),
 		validateDataSources(dataSources),
 		metricExists('metric'),
 		tableExists('data'),

@@ -34,6 +34,16 @@
 		renderTooltipExtras
 	} from '../../common/tooltip-fields';
 	import { getMetricsCatalogContext } from '../../../metrics/metrics-catalog';
+	import {
+		createCrossFilterBinding,
+		isMultiSelectEvent,
+		withCrossFilterProps
+	} from '../../../cross-filter/cross-filter-binding.svelte';
+	import {
+		crossFilterDimOpacity,
+		fadeCrossFilterHighlight
+	} from '../echarts/cross-filter-highlight';
+	import type { ECElementEvent } from 'echarts';
 	import chroma from 'chroma-js';
 	import { getThemeContext } from '../../../theme/theme.context.svelte';
 	import { getThemeToken } from '../../../theme/get-theme-token';
@@ -168,9 +178,38 @@
 	const categoryColumn = $derived(categoryProcessed.alias);
 	const valueColumn = $derived(valueProcessed.alias);
 
+	const crossFilter = createCrossFilterBinding({
+		enabled: () => props.cross_filter,
+		data: () => sqlInputs.tableName,
+		connection: () => connection,
+		columns: () =>
+			resolvedCategory
+				? [{ alias: categoryProcessed.alias, sql: categoryProcessed.sqlWithoutAlias }]
+				: [],
+		resultColumns: () => query.result?.columns
+	});
+	$effect(() => crossFilter.register());
+
+	// Every stage renders as a real segment followed by a zero-height spacer.
+	function handleSeriesClick(params: ECElementEvent) {
+		const row = funnelData[Math.floor(params.dataIndex / 2)]?.row;
+		if (!row) return;
+		crossFilter.toggle(row as Record<string, unknown>, {
+			multi: isMultiSelectEvent(params.event?.event)
+		});
+	}
+
+	function handleBlankClick() {
+		if (crossFilter.hasPeerSelection) crossFilter.clear();
+	}
+
 	const keepStable = stableQueries<SQLQueryConfig>();
 	const queries = $derived(
-		keepStable(hasValidationErrors ? [] : funnelChartSql.queries(props, env, undefined))
+		keepStable(
+			hasValidationErrors
+				? []
+				: funnelChartSql.queries(withCrossFilterProps(props, crossFilter), env, undefined)
+		)
 	);
 	const queryConfig = $derived(queries.find((q) => q.role === 'data')?.config);
 
@@ -203,10 +242,13 @@
 	const funnelData = $derived.by(() => {
 		const rawData = data as DataPoint[];
 		const fields = processedTooltip.fields;
+		const dimUnselected = crossFilter.hasPeerSelection;
 		return rawData.map((row) => ({
 			name: String(row[categoryColumn] ?? 'null'),
 			value: Number(row[valueColumn]) || 0,
-			extras: extractTooltipExtras(row, fields)
+			extras: extractTooltipExtras(row, fields),
+			row,
+			dimmed: dimUnselected && !crossFilter.isSelected(row as Record<string, unknown>)
 		}));
 	});
 	type FunnelDataPoint = NonNullable<FunnelSeriesOption['data']>[0];
@@ -329,7 +371,8 @@
 				extras: d.extras,
 				itemStyle: {
 					height: segmentHeight,
-					color: fill
+					color: fill,
+					...(d.dimmed && { opacity: crossFilterDimOpacity() })
 				},
 				label: {
 					show: true,
@@ -539,6 +582,9 @@
 			class={cn('h-full w-full flex-1', !height && 'min-h-[215px]')}
 			options={stableOptions}
 			group={props.connect_group}
+			onSeriesClick={crossFilter.canSelect ? handleSeriesClick : undefined}
+			onBlankClick={crossFilter.canSelect ? handleBlankClick : undefined}
+			onOptionsApplied={crossFilter.active ? fadeCrossFilterHighlight : undefined}
 		/>
 
 		{#if chart && legend && legend_location === 'bottom'}

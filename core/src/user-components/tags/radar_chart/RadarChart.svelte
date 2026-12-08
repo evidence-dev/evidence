@@ -29,6 +29,10 @@
 	import { mergeEchartsOptions } from '../../common/echarts-options-attributes';
 	import { getElevatedChartTooltipCss } from '../../common/chart-tooltip-elevation';
 	import { getMetricsCatalogContext } from '../../../metrics/metrics-catalog';
+	import {
+		createCrossFilterBinding,
+		withCrossFilterProps
+	} from '../../../cross-filter/cross-filter-binding.svelte';
 	import { escapeHtml } from '../../common/tooltip-fields';
 
 	const localeContext = getLocaleContext();
@@ -122,9 +126,19 @@
 	const seriesColumn = $derived(seriesProcessed?.alias ?? null);
 	const valueColumn = $derived(valueProcessed.alias);
 
+	const crossFilter = createCrossFilterBinding({
+		enabled: () => props.cross_filter,
+		data: () => sqlInputs.tableName,
+		connection: () => connection
+	});
+
 	const keepStable = stableQueries<SQLQueryConfig>();
 	const queries = $derived(
-		keepStable(hasValidationErrors ? [] : radarChartSql.queries(props, env, undefined))
+		keepStable(
+			hasValidationErrors
+				? []
+				: radarChartSql.queries(withCrossFilterProps(props, crossFilter), env, undefined)
+		)
 	);
 	const queryConfig = $derived(queries.find((q) => q.role === 'data')?.config);
 	const autoRefreshCtx = getAutoRefreshContext();

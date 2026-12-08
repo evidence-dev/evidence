@@ -1,6 +1,6 @@
 import type { ComponentQuery, ComponentSql } from '../../component-sql';
 import type { UserComponentProps } from '../../types';
-import { processFilterIds, type SQLQueryConfig } from '../../common/sql-options';
+import { FILTER_PENDING, processFilterIds, type SQLQueryConfig } from '../../common/sql-options';
 import { processColumnExpression } from '../../common/sql-expression-utils';
 import { escapeSqlValue } from '../../../sql-dialect';
 import type { schema } from './schema';
@@ -91,7 +91,9 @@ export const dropdownSql: ComponentSql<DropdownSqlProps, DropdownSqlState, SQLQu
 
 			// Other inputs' `filters=[…]` predicates render into this WHERE from
 			// env.filterContexts, outside the variable resolvers.
-			const filterSql = processFilterIds(props.filters, env.filterContexts, dialect);
+			const filterIdsSql = processFilterIds(props.filters, env.filterContexts, dialect);
+			// Only string ids here, which never pend; keep the type narrow for the clause below.
+			const filterSql = filterIdsSql === FILTER_PENDING ? undefined : filterIdsSql;
 
 			// Build the WHERE clause
 			let whereClause = `${valueColumn} IS NOT NULL`;

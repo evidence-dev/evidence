@@ -172,7 +172,8 @@ export class BigQueryDialect implements SqlDialect {
 	}
 
 	escapeStringLiteral(value: string): string {
-		return escapeBackslashStringLiteral(value);
+		// GoogleSQL rejects a raw newline inside a quoted string.
+		return escapeBackslashStringLiteral(value).replaceAll('\n', '\\n').replaceAll('\r', '\\r');
 	}
 
 	nullSafeEqual(a: string, b: string): string {

@@ -9,6 +9,7 @@ import type { ReferencePointStaticModel } from './references/reference_point/Ref
 import type { ReferencePointProps } from './references/reference_point/types';
 import type { QueryDependencies } from '../../../../Query.svelte';
 import type { DateRangeObject } from '../../../common/date-options';
+import type { CrossFilterBinding } from '../../../../cross-filter/cross-filter-binding.svelte';
 
 const COMBO_CHART_CONTEXT_KEY = Symbol('COMBO_CHART_CONTEXT');
 
@@ -92,6 +93,9 @@ export type ComboChartContext = {
 
 	/** Children render hidden, so child-owned query errors surface on the chart's wrapper */
 	registerChildError: (getError: () => string | null | undefined) => () => void;
+
+	/** The chart's cross-filter binding; dynamic references are filtered the way the chart is. */
+	crossFilter?: CrossFilterBinding;
 };
 
 export const setComboChartContext = (context: ComboChartContext): ComboChartContext => {

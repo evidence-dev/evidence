@@ -14,6 +14,7 @@ import {
 } from '../../validators';
 import { ifCondition } from '../../validators/ifCondition';
 import { SQL_OPTIONS, REFRESH_INTERVAL_ATTRIBUTE } from '../../common/sql-options';
+import { CROSS_FILTER_ATTRIBUTE } from '../../../cross-filter/cross-filter-attribute';
 import { DATE_RANGE_ATTRIBUTE, DATE_GRAIN_ATTRIBUTE } from '../../common/date-options';
 import { WIDTH_ATTRIBUTE } from '../../common/width-attribute';
 import { CONNECT_GROUP_ATTRIBUTE } from '../../common/connect-group-attribute';
@@ -145,6 +146,7 @@ const attributes = {
 		suggestionType: 'filter',
 		affectsQuery: true
 	},
+	...CROSS_FILTER_ATTRIBUTE,
 	// Include all SQL options and date filtering options
 	...SQL_OPTIONS,
 	...REFRESH_INTERVAL_ATTRIBUTE,

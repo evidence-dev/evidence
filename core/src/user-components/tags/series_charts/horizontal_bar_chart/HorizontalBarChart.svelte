@@ -1,8 +1,24 @@
 <script lang="ts">
 	import type { UserComponentProps } from '../../../types';
 	import type { schema } from './schema';
-	import type { EChartsOption, SeriesOption } from 'echarts';
+	import type { ECElementEvent, EChartsOption, SeriesOption } from 'echarts';
 	import merge from 'lodash/merge';
+	import {
+		createCrossFilterBinding,
+		isMultiSelectEvent,
+		withCrossFilterProps
+	} from '../../../../cross-filter/cross-filter-binding.svelte';
+	import {
+		getSeriesSourceRows,
+		isPlaceholderRow,
+		markPlaceholderRows,
+		setSeriesSourceRows
+	} from '../combo_chart/series/series-source-rows';
+	import {
+		applyCrossFilterHighlight,
+		fadeCrossFilterHighlight
+	} from '../../echarts/cross-filter-highlight';
+	import type { DataPoint } from '../../../types';
 	import type { ECharts as EChartsInstance } from 'echarts';
 	import ECharts from '../../echarts/ECharts.svelte';
 	import ComponentTitle from '../../../common/ComponentTitle.svelte';
@@ -166,9 +182,77 @@
 	const y_sort = $derived(props.y_sort);
 	const series_order = $derived(props.series_order);
 
+	// A bar is (category) — the y column here — plus the series when one splits it.
+	const crossFilter = createCrossFilterBinding({
+		enabled: () => props.cross_filter,
+		selectColumns: () => props.cross_filter_columns,
+		data: () => props.data,
+		connection: () => connection,
+		columns: () => {
+			if (!yProcessed) return [];
+			const columns = [{ alias: yProcessed.alias, sql: yProcessed.sqlWithoutAlias }];
+			if (seriesProcessed)
+				columns.push({ alias: seriesProcessed.alias, sql: seriesProcessed.sqlWithoutAlias });
+			return columns;
+		},
+		resultColumns: () => query.result?.columns
+	});
+	$effect(() => crossFilter.register());
+
+	function handleSeriesClick(params: ECElementEvent) {
+		if (!crossFilter.canSelect) return;
+		const row = getSeriesSourceRows(dataSeries[params.seriesIndex ?? -1])?.[params.dataIndex];
+		if (row)
+			crossFilter.toggle(row as Record<string, unknown>, {
+				multi: isMultiSelectEvent(params.event?.event),
+				rows: allRows
+			});
+	}
+
+	const allRows = () => (data as Record<string, unknown>[]).filter((row) => !isPlaceholderRow(row));
+
+	// A category label selects that category across every series (whole stacked bar).
+	function handleAxisClick(params: ECElementEvent) {
+		if (!crossFilter.canSelect || !yColumnName || params.componentType !== 'yAxis') return;
+		const label = String(params.value);
+		const row = allRows().find((r) => String(r[yColumnName]) === label);
+		if (row)
+			crossFilter.toggle(row, {
+				multi: isMultiSelectEvent(params.event?.event),
+				columns: [yColumnName],
+				rows: allRows
+			});
+	}
+
+	function handleBlankClick() {
+		if (crossFilter.hasPeerSelection) crossFilter.clear();
+	}
+
+	// Legend click selects the series across every category.
+	const legendSelect = $derived(
+		crossFilter.canSelect && seriesColumnName
+			? (name: string, event: MouseEvent) => {
+					const row = allRows().find((r) => String(r[seriesColumnName]) === name);
+					if (row)
+						crossFilter.toggle(row, {
+							multi: isMultiSelectEvent(event),
+							columns: [seriesColumnName],
+							rows: allRows
+						});
+				}
+			: undefined
+	);
+	const legendIsSelected = (name: string) =>
+		seriesColumnName !== undefined &&
+		allRows().some((r) => String(r[seriesColumnName]) === name && crossFilter.isSelected(r));
+
 	const keepStable = stableQueries<SQLQueryConfig>();
 	const queries = $derived(
-		keepStable(hasValidationErrors ? [] : horizontalBarChartSql.queries(props, env, undefined))
+		keepStable(
+			hasValidationErrors
+				? []
+				: horizontalBarChartSql.queries(withCrossFilterProps(props, crossFilter), env, undefined)
+		)
 	);
 	const queryConfig = $derived(queries.find((q) => q.role === 'data')?.config);
 
@@ -231,7 +315,7 @@
 		}
 
 		// For horizontal bar charts: fill on y (category) axis with series
-		return fillGaps({
+		const filled = fillGaps({
 			data: rawData,
 			xColumn: yColumnName, // Categories (y in horizontal)
 			yColumn: xColumnName, // Values (x in horizontal)
@@ -240,6 +324,8 @@
 			dateGrain: date_grain,
 			xColumnType: yColumnType // y column type since y is the "x" for fillGaps here
 		});
+		markPlaceholderRows(filled, new Set(rawData));
+		return filled;
 	});
 
 	// Apply client-side sorting if y_sort is an array
@@ -385,13 +471,16 @@
 				removeReferencePoint: () => references.splice(references.indexOf(referencePoint), 1)
 			};
 		},
-		registerChildError: (getError) => childErrors.register(getError)
+		registerChildError: (getError) => childErrors.register(getError),
+		crossFilter
 	});
 
-	// Build ECharts options for horizontal bar chart
-	const options: EChartsOption = $derived.by(() => {
+	// Build ECharts options for horizontal bar chart. The data series objects
+	// are returned alongside: `echarts_options` is deep-merged into a copy, and
+	// the source-row lookup behind cross-filter clicks is keyed by the originals.
+	const built: { options: EChartsOption; dataSeries: SeriesOption[] } = $derived.by(() => {
 		if (!xColumnName || !yColumnName || !data.length) {
-			return {};
+			return { options: {}, dataSeries: [] };
 		}
 
 		// Get unique categories and series values
@@ -442,12 +531,14 @@
 				// number form ECharts expects.
 				const tooltipFields = processedTooltip.fields;
 				const hasExtras = tooltipFields.length > 0;
+				const seriesRows: DataPoint[] = [];
 				const seriesData = untrack(() =>
 					categories.map((category) => {
 						const row = data.find(
 							(r) =>
 								String(r[yColumnName]) === category && String(r[seriesColumnName]) === seriesValue
 						);
+						seriesRows.push(row ?? { [yColumnName]: category, [seriesColumnName]: seriesValue });
 						if (!row) return null;
 						const v = Number(row[xColumnName]);
 						if (!hasExtras) return v;
@@ -455,7 +546,7 @@
 					})
 				);
 
-				return {
+				const config = {
 					type: 'bar' as const,
 					name: seriesValue,
 					data: seriesData,
@@ -482,6 +573,8 @@
 						hideOverlap: !dataLabels.show_overlap
 					}
 				};
+				setSeriesSourceRows(config, seriesRows);
+				return config;
 			});
 		} else {
 			// Single series
@@ -520,6 +613,13 @@
 					}
 				}
 			];
+			setSeriesSourceRows(seriesConfigs[0], data);
+		}
+
+		if (crossFilter.hasPeerSelection) {
+			applyCrossFilterHighlight(seriesConfigs, getSeriesSourceRows, (row) =>
+				crossFilter.isSelected(row as Record<string, unknown>)
+			);
 		}
 
 		// In a stack only the rightmost (data-end) segment should keep the rounded
@@ -599,7 +699,7 @@
 				show: false
 			},
 			xAxis: xAxisConfig,
-			yAxis: yAxisConfig,
+			yAxis: crossFilter.canSelect ? { ...yAxisConfig, triggerEvent: true } : yAxisConfig,
 			series: [...seriesConfigs, ...referencesSeries],
 			grid: {
 				top: chartMarginPx + 8 + topPadding,
@@ -689,8 +789,13 @@
 
 		// Author-supplied raw ECharts overrides deep-merged last so partial
 		// overrides win on a key-by-key basis without clobbering computed siblings.
-		return props.echarts_options ? merge({}, baseOptions, props.echarts_options) : baseOptions;
+		const options = (
+			props.echarts_options ? merge({}, baseOptions, props.echarts_options) : baseOptions
+		) as EChartsOption;
+		return { options, dataSeries: seriesConfigs };
 	});
+	const options: EChartsOption = $derived(built.options);
+	const dataSeries: SeriesOption[] = $derived(built.dataSeries);
 
 	const ready = $derived(!loading);
 	let stableOptions: EChartsOption = $state({});
@@ -714,7 +819,12 @@
 
 	<div class="relative z-0 flex min-h-0 flex-1 flex-col justify-end">
 		{#if chart && legend && legend_location === 'top'}
-			<CustomLegend chartInstance={chart} />
+			<CustomLegend
+				chartInstance={chart}
+				onSelect={legendSelect}
+				isSelected={legendIsSelected}
+				hasSelection={crossFilter.hasPeerSelection}
+			/>
 		{/if}
 
 		<ECharts
@@ -722,10 +832,19 @@
 			class={cn('h-full w-full flex-1', !height && 'min-h-[215px]')}
 			options={stableOptions}
 			group={props.connect_group}
+			onSeriesClick={crossFilter.canSelect ? handleSeriesClick : undefined}
+			onAxisClick={crossFilter.canSelect ? handleAxisClick : undefined}
+			onBlankClick={crossFilter.canSelect ? handleBlankClick : undefined}
+			onOptionsApplied={crossFilter.active ? fadeCrossFilterHighlight : undefined}
 		/>
 
 		{#if chart && legend && legend_location === 'bottom'}
-			<CustomLegend chartInstance={chart} />
+			<CustomLegend
+				chartInstance={chart}
+				onSelect={legendSelect}
+				isSelected={legendIsSelected}
+				hasSelection={crossFilter.hasPeerSelection}
+			/>
 		{/if}
 
 		{#if loading}

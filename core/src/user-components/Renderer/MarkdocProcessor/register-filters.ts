@@ -20,7 +20,15 @@ import {
 	getWorkflowPeriodFilter
 } from '../../tags/workflow_period/PeriodFilter.svelte';
 import { WORKFLOW_PERIOD_FILTER_ID } from '../../common/reporting-periods';
+import { parseFrontmatterBoolean } from '../../../config/page-frontmatter-schema';
 import type { CustomComponentMeta } from '../../custom-components';
+import {
+	CROSS_FILTER_TAG,
+	CrossFilter,
+	crossFilterIdForGroup,
+	DEFAULT_CROSS_FILTER_ID,
+	type CrossFilterAttributes
+} from '../../../cross-filter/CrossFilter.svelte';
 
 /** Map from `node.location.file` ('' for the page itself) to its source text. */
 export type EvidenceSourcesMap = Record<string, string | undefined>;
@@ -64,12 +72,20 @@ export function registerFiltersFromAST(
 	const expectedFilterIds = new Set<string>();
 	collectFilterIds(ast, expectedFilterIds);
 
+	// Cross-filter groups have no AST node of their own either: one filter per
+	// group named by a `cross_filter=` attribute anywhere on the page, plus the
+	// default group when frontmatter switches cross-filtering on page-wide.
+	const crossFilterGroups = new Map<string, CrossFilterAttributes>();
+	const { frontmatter } = parseFrontmatter(ast.attributes?.frontmatter as string);
+	if (parseFrontmatterBoolean(frontmatter?.cross_filter) === true) {
+		crossFilterGroups.set(DEFAULT_CROSS_FILTER_ID, { page_wide: true });
+	}
+	collectCrossFilterGroups(ast, crossFilterGroups);
+
 	// `workflow.period` declares a page-level input with no AST node of its own.
 	// Listing its id here is what exempts it from the reap loop below — and what
 	// reaps it when the block is deleted.
-	const workflowPeriod = parseWorkflowPeriod(
-		parseFrontmatter(ast.attributes?.frontmatter as string).frontmatter
-	);
+	const workflowPeriod = parseWorkflowPeriod(frontmatter);
 	if (workflowPeriod) expectedFilterIds.add(WORKFLOW_PERIOD_FILTER_ID);
 
 	// Static externals declared inside html blocks via `evidence.filters.create`.
@@ -95,6 +111,7 @@ export function registerFiltersFromAST(
 			const partialAst = partials[partialName];
 			if (partialAst) {
 				collectFilterIds(partialAst, expectedFilterIds);
+				collectCrossFilterGroups(partialAst, crossFilterGroups);
 				collectStaticExternalFilters(partialAst, expectedStaticExternals, evidenceSources, config);
 			}
 		}
@@ -129,6 +146,19 @@ export function registerFiltersFromAST(
 				collectStaticExternalFilters(body, expectedStaticExternals, evidenceSources, config);
 			}
 		}
+		// A body's `cross_filter=$group` can name a different group at each usage.
+		const usages: Node[] = [];
+		for (const root of [ast, ...[...componentTagNodes.keys()].map((path) => partials[path])]) {
+			if (root) collectComponentUsages(root, componentMeta, usages);
+		}
+		for (const usage of usages) {
+			const meta = componentMeta[usage.tag as string];
+			const body = partials[meta.fullPath];
+			if (body) {
+				const scoped = createComponentScopedConfig(usage, meta, body, config);
+				collectCrossFilterGroups(body, crossFilterGroups, scoped);
+			}
+		}
 	}
 
 	// A `period_selector` with the workflow id places the frontmatter's picker
@@ -159,7 +189,7 @@ export function registerFiltersFromAST(
 			}
 			continue;
 		}
-		if (!expectedFilterIds.has(filterId)) {
+		if (!expectedFilterIds.has(filterId) && !crossFilterGroups.has(filterId)) {
 			filters.remove(filterId);
 		}
 	}
@@ -214,6 +244,12 @@ export function registerFiltersFromAST(
 		registerWorkflowPeriodFilter(filters, workflowPeriod, placedWorkflowPeriod);
 	}
 
+	if (filters.allowsCrossFilter) {
+		for (const [id, attributes] of crossFilterGroups) {
+			registerCrossFilter(filters, id, attributes);
+		}
+	}
+
 	// Fourth pass: pre-register static externals. We do this AFTER AST-tag
 	// filter registration so that an AST tag with the same id always wins on
 	// collision (createExternal defers to the existing filter), making the
@@ -256,6 +292,69 @@ function registerWorkflowPeriodFilter(
 	);
 	if (existing?.value !== undefined && created.value === undefined)
 		created.setDefault(existing.value);
+}
+
+/**
+ * Updating in place keeps the reader's selected marks while the author edits
+ * the page; an author-declared input owning the id is left alone.
+ */
+function registerCrossFilter(
+	filters: Filters,
+	id: string,
+	attributes: CrossFilterAttributes
+): void {
+	const existing = filters.get(id);
+	if (existing) {
+		if (!(existing instanceof CrossFilter)) return;
+		if (!isEqual(existing.attributes, attributes)) existing.attributes = attributes;
+		return;
+	}
+	filters.create({ id, userComponentName: CROSS_FILTER_TAG, attributes }, CrossFilter);
+}
+
+/**
+ * Every literal `cross_filter=true` / `cross_filter="group"` on the page names a
+ * group that needs a filter. A variable-valued attribute can't be resolved
+ * here, and `false` only opts a component out.
+ */
+function collectCrossFilterGroups(
+	node: Node,
+	out: Map<string, CrossFilterAttributes>,
+	config?: Config
+): void {
+	if (node.type === 'tag' && node.tag && isUserComponent(node.tag)) {
+		const raw: unknown = node.attributes?.cross_filter;
+		const value = config && isMarkdocVariable(raw) ? raw.resolve(config) : raw;
+		if (value === true || (typeof value === 'string' && value.length > 0)) {
+			const id = crossFilterIdForGroup(value);
+			if (!out.has(id)) out.set(id, {});
+		}
+	}
+	if (node.children) {
+		for (const child of node.children) {
+			collectCrossFilterGroups(child, out, config);
+		}
+	}
+}
+
+function isMarkdocVariable(value: unknown): value is { resolve: (config: Config) => unknown } {
+	return (
+		typeof value === 'object' &&
+		value !== null &&
+		'$$mdtype' in value &&
+		value.$$mdtype === 'Variable' &&
+		'resolve' in value &&
+		typeof value.resolve === 'function'
+	);
+}
+
+function collectComponentUsages(
+	node: Node,
+	componentMeta: Record<string, CustomComponentMeta>,
+	out: Node[]
+): void {
+	if (node.type === 'tag' && node.tag && componentMeta[node.tag]) out.push(node);
+	for (const child of node.children ?? []) collectComponentUsages(child, componentMeta, out);
 }
 
 function collectComponentTagNodes(

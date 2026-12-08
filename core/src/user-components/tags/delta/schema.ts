@@ -16,6 +16,7 @@ import {
 } from '../../validators';
 import { ifCondition } from '../../validators/ifCondition';
 import { SQL_OPTIONS, REFRESH_INTERVAL_ATTRIBUTE } from '../../common/sql-options';
+import { CROSS_FILTER_ATTRIBUTE } from '../../../cross-filter/cross-filter-attribute';
 import { DATE_RANGE_ATTRIBUTE } from '../../common/date-options';
 import { WIDTH_ATTRIBUTE } from '../../common/width-attribute';
 import { baseComparisonSchema } from '../../common/comparison-schema';
@@ -163,6 +164,7 @@ const attributes = {
 		suggestionType: 'filter',
 		affectsQuery: true
 	},
+	...CROSS_FILTER_ATTRIBUTE,
 	...REFRESH_INTERVAL_ATTRIBUTE,
 	// Include SQL options and date attributes
 	...REFRESH_INTERVAL_ATTRIBUTE,

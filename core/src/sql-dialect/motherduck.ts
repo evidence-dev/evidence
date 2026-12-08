@@ -9,6 +9,7 @@ import {
 	defaultStringLiteralEscapesBackslash,
 	type DialectFunctionTypeRule,
 	type SqlDialect,
+	type TimestampKind,
 	NO_CONDITIONAL_AGGREGATES
 } from './common';
 
@@ -87,6 +88,15 @@ export class MotherDuckDialect implements SqlDialect {
 
 	dateLiteral(isoDate: string): string {
 		return `DATE '${isoDate}'`;
+	}
+
+	timestampKind(type: string): TimestampKind | undefined {
+		const t = type.toUpperCase();
+		return t === 'TIMESTAMPTZ' || t === 'TIMESTAMP WITH TIME ZONE' ? 'utc' : undefined;
+	}
+
+	utcTimestampLiteral(wallClock: string): string {
+		return `'${wallClock}+00'::TIMESTAMPTZ`;
 	}
 
 	castToString(column: string): string {

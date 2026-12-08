@@ -150,7 +150,12 @@
 		}
 		// Cross-filtering is an explicit user interaction, so `filter.value =`
 		// (which also writes the URL) is the correct path, not setDefault().
-		(filter as { value: unknown }).value = value;
+		const error = filter.setFromScript(value);
+		if (error) {
+			const message = `evidence.filters.set("${id}", …): ${error}`;
+			logger.warn({ id }, message);
+			errorSource?.report({ level: 'warn', source: 'script', message });
+		}
 	}
 
 	// `evidence.filters.create(id, value, { column })` — declare a NEW page
@@ -174,7 +179,12 @@
 		// pre-regs are reaped by the AST walker; runtime-only externals we truly
 		// own are reaped by our unmount cleanup below.
 		const createdHere = !pageFilters.has(id);
-		pageFilters.createExternal(id, value, column);
+		if (!pageFilters.createExternal(id, value, column)) {
+			const message = `evidence.filters.create("${id}", …): "${id}" is reserved for cross-filtering. Pick another id.`;
+			logger.warn({ id }, message);
+			errorSource?.report({ level: 'warn', source: 'script', message });
+			return;
+		}
 		if (createdHere && pageFilters.isExternal(id)) createdFilterIds.add(id);
 	}
 

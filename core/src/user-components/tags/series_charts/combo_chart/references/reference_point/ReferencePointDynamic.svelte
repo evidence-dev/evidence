@@ -14,6 +14,7 @@
 	import { VariableProcessor } from '../../../../../../filter-variables/VariableProcessor';
 	import { createResolvers } from '../../../../../common/use-variable-processing';
 	import { getComboChartContext } from '../../combo-chart-context';
+	import { withCrossFilterProps } from '../../../../../../cross-filter/cross-filter-binding.svelte';
 	import { onMount } from 'svelte';
 
 	const props: ReferencePointDynamicProps = $props();
@@ -45,8 +46,13 @@
 		})
 	);
 
+	const chart = getComboChartContext();
+	const crossFilter = chart.crossFilter?.consumerOn(() => props.data);
+
 	const keepStable = stableQueries<SQLQueryConfig>();
-	const queries = $derived(keepStable(referencePointSql.queries(props, env, undefined)));
+	const queries = $derived(
+		keepStable(referencePointSql.queries(withCrossFilterProps(props, crossFilter), env, undefined))
+	);
 	const queryConfig = $derived(queries.find((q) => q.role === 'reference')?.config);
 	const query = new Query(() => queryConfig, {
 		connection,
@@ -59,7 +65,7 @@
 	const rows = $derived(query.result?.rows ?? []);
 
 	// Register on mount, not in an $effect: registration must not re-run reactively
-	const { registerChildError } = getComboChartContext();
+	const { registerChildError } = chart;
 	onMount(() => registerChildError(() => query.error));
 
 	const labelAxis = $derived.by(() => {

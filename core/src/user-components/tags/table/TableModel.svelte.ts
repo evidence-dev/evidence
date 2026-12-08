@@ -13,6 +13,14 @@ import {
 	type UserComponentModelInit
 } from '../../UserComponentModel';
 import { PivotModel } from './pivot/PivotModel.svelte';
+import { logger } from '../../../shims/logger';
+import {
+	createModelCrossFilterBinding,
+	withCrossFilterProps,
+	type CrossFilterBinding,
+	type CrossFilterSourceColumn
+} from '../../../cross-filter/cross-filter-binding.svelte';
+import { isExactMatchColumn } from '../../../cross-filter/cross-filter-values';
 import { stableQueries } from '../../component-sql';
 import {
 	tableSql,
@@ -40,6 +48,9 @@ type TableModelGenerics = WithDefaults<{
 export class TableModel extends UserComponentModel<TableModelGenerics> {
 	readonly query: Query;
 
+	/** Rows are the marks: clicking one selects its dimension values for the rest of the page. */
+	readonly crossFilter: CrossFilterBinding;
+
 	page: number = $state(0);
 
 	order: string | undefined = $state();
@@ -55,6 +66,7 @@ export class TableModel extends UserComponentModel<TableModelGenerics> {
 	 * depends on queryConfig which depends on searchColumns.
 	 */
 	private _cachedResultColumnNames: string[] = $state([]);
+	private _cachedInexactColumnNames: ReadonlySet<string> = $state(new Set());
 
 	constructor(init: UserComponentModelInit<TableModelGenerics>) {
 		super(init, {
@@ -62,6 +74,18 @@ export class TableModel extends UserComponentModel<TableModelGenerics> {
 		});
 
 		this.page = init.serialized?.page ?? 0;
+
+		this.crossFilter = createModelCrossFilterBinding(this, {
+			enabled: () => this.attributes.cross_filter,
+			data: () => this.resolvedData || this.metricBase,
+			connection: () => this.deps.connection,
+			columns: () => this.crossFilterColumns,
+			resultColumns: () => this.query.result?.columns,
+			selectColumns: () => this.attributes.cross_filter_columns,
+			// A detail table is what other selections filter down to; it only
+			// highlights its own row shape.
+			peerRule: () => 'exact'
+		});
 
 		this.query = new Query(
 			() => this.queryConfig,
@@ -78,6 +102,9 @@ export class TableModel extends UserComponentModel<TableModelGenerics> {
 			const cols = this.query.result?.columns;
 			if (cols && cols.length > 0) {
 				this._cachedResultColumnNames = cols.map((col) => col.name);
+				this._cachedInexactColumnNames = new Set(
+					cols.filter((col) => !isExactMatchColumn(col)).map((col) => col.name)
+				);
 			}
 		});
 	}
@@ -123,9 +150,15 @@ export class TableModel extends UserComponentModel<TableModelGenerics> {
 	readonly resolvedRowConditionalColors = $derived(this.sqlInputs.resolvedRowConditionalColors);
 
 	#keepStable = stableQueries<SQLQueryConfig>();
-	readonly queries = $derived(
+	readonly queries = $derived.by(() =>
 		this.#keepStable(
-			this.hasBlockingError ? [] : tableSql.queries(this.sqlProps, this.sqlEnv, this.sqlState)
+			this.hasBlockingError
+				? []
+				: tableSql.queries(
+						withCrossFilterProps(this.sqlProps, this.crossFilter),
+						this.sqlEnv,
+						this.sqlState
+					)
 		)
 	);
 	readonly queryConfig: SQLQueryConfig | undefined = $derived(
@@ -166,6 +199,34 @@ export class TableModel extends UserComponentModel<TableModelGenerics> {
 		return this.allUnifiedColumns
 			.filter((col) => col.type === 'pivot')
 			.map((col) => col.columnIdForRendering);
+	});
+
+	/**
+	 * What a row selection is keyed on: the visible dimensions when the table
+	 * declares columns, otherwise every column of a plain `SELECT *` table (like a
+	 * Power BI table visual, a row filters on all of its fields), minus those
+	 * that can't be matched exactly (floats, decimals, sub-millisecond timestamps).
+	 */
+	readonly crossFilterColumns: CrossFilterSourceColumn[] = $derived.by(() => {
+		const dimensions = this.allUnifiedColumns.filter(
+			(col) =>
+				!col.hide &&
+				!col.alias.startsWith('__') &&
+				(col.type === 'dimension' ||
+					(col.type === 'measure' && !col.processedColumnExpression?.hasAgg))
+		);
+		if (dimensions.length > 0) {
+			return dimensions.map((col) => ({ alias: col.alias, sql: col.sqlWithoutAlias ?? col.alias }));
+		}
+		if (this.usePivotTableFunction) return [];
+		const { dialect } = this.deps.connection;
+		return this._cachedResultColumnNames
+			.filter((name) => !name.startsWith('__'))
+			.map((name) => ({
+				alias: name,
+				sql: dialect.quoteIdentifierIfNeeded(name),
+				inexact: this._cachedInexactColumnNames.has(name)
+			}));
 	});
 
 	readonly measures: string[] = $derived.by(() => {

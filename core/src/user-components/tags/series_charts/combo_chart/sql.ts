@@ -17,7 +17,10 @@ import type { schema } from './schema';
 export type SeriesSqlProps = Pick<
 	SeriesProps,
 	'y' | 'metric' | 'series' | 'size' | 'tooltip_fields'
->;
+> & {
+	/** This series' filter list when it differs from the chart's (a cross-filter consumer on its own base). */
+	filters?: unknown[];
+};
 
 /** The chart's attributes plus its series children, in source order. */
 export type ComboChartSqlProps = UserComponentProps<typeof schema> & {
@@ -143,7 +146,8 @@ export function resolveSeriesSqlInputs(series: SeriesSqlProps, env: ComponentSql
 		resolvedSeries,
 		resolvedSize,
 		resolvedTooltipFields,
-		processedTooltipFields
+		processedTooltipFields,
+		filters: series.filters
 	};
 }
 
@@ -194,7 +198,7 @@ export function seriesQueryConfig(
 			order: sharedContext.order,
 			x_sort: sharedContext.x_sort,
 			limit: sharedContext.limit,
-			filters: sharedContext.filters,
+			filters: inputs.filters ?? sharedContext.filters,
 			firstDayOfWeek: sharedContext.firstDayOfWeek,
 			dialect: env.dialect,
 			tooltipFieldColumns: inputs.processedTooltipFields.columns
@@ -229,7 +233,7 @@ export function seriesQueryConfig(
 		order: sharedContext.order,
 		x_sort: sharedContext.x_sort,
 		limit: sharedContext.limit,
-		filters: sharedContext.filters,
+		filters: inputs.filters ?? sharedContext.filters,
 		firstDayOfWeek: sharedContext.firstDayOfWeek,
 		dialect: env.dialect,
 		tooltipFieldColumns: inputs.processedTooltipFields.columns
