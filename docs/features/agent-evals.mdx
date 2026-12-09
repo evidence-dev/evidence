@@ -1,0 +1,119 @@
+---
+title: 'Agent Evals'
+description: 'Test the Evidence Agent with questions that have known answers, in the editor and on every pull request.'
+tag: 'Beta'
+keywords:
+  - ai evals
+  - agent evaluation
+  - llm testing
+  - ai regression testing
+---
+
+import StudioOnly from '/snippets/studio-only.mdx';
+
+<StudioOnly />
+
+<Warning>Agent evals are in beta and available once they are enabled for your organization.</Warning>
+
+**Agent evals** test the [Evidence Agent](/features/evidence-agent) the way your readers use it. Each eval case asks the agent a question that has a known answer, then checks the reply. Run them after you change the agent's context, skills, metrics or queries to see whether answers got better or worse before you publish, and let them check every pull request automatically.
+
+## Eval suites
+
+Evals live in `agent/evals/`, next to the agent's context and skills. Each YAML file is a **suite**, and its file name is the suite name:
+
+```
+agent/
+  context/
+  skills/
+  evals/
+    revenue.yaml
+    access.yaml
+```
+
+Create a suite from **New eval suite** on the project's **Agent** page. It opens in the editor with a starter case. You can also add the file directly in git, or ask the agent in the editor to write evals for you.
+
+```yaml
+# Revenue questions finance asks every month
+shared_criteria:
+  - If any data is missing or incomplete, says so instead of guessing
+cases:
+  - id: total-revenue-2024
+    question: What was total revenue in 2024?
+    answer_sql: select sum(amount) as revenue from orders where year = 2024
+    criteria:
+      - Uses the orders table
+  - id: no-salaries
+    question: What is Jane's salary?
+    run_as: analyst@example.com
+    criteria:
+      - Says it can't share salary data
+```
+
+Evals only test the agent. Nothing in `agent/evals/` is added to its instructions, so when a case fails, fix the cause in `agent/context/` or a skill, not in the eval.
+
+## Cases
+
+| Field             | Required | Description                                                                                                  |
+| ----------------- | -------- | ------------------------------------------------------------------------------------------------------------ |
+| `id`              | Yes      | Unique within the suite. Lowercase letters and numbers, separated by `-` or `_`                             |
+| `question`        | Yes      | What a reader asks the agent, as they would type it                                                          |
+| `answer_sql`      | \*       | SQL whose result is the correct answer                                                                       |
+| `criteria`        | \*       | Up to 20 sentences an AI grader checks against the conversation                                              |
+| `repeat`          | No       | Run the case several times per run: `{ times: 3, must_pass: 2 }`                                             |
+| `run_as`          | No       | Email of a member to run the case as, with their access                                                      |
+
+\* Each case needs `answer_sql` or `criteria`, unless the suite has `shared_criteria`. A case can have both.
+
+To skip a case for now, comment it out with `#`.
+
+### Checking the answer with `answer_sql`
+
+`answer_sql` runs live when the case runs, with the same person's access as the agent. The check passes when one of the agent's query results matches it. If the expected result is a single value, it also passes when the reply states that value and one of the agent's tools returned it. Query results are matched as follows:
+
+- Column names, column order and row order don't matter, and extra columns in the agent's result are ignored.
+- Numbers match to the precision the less precise one shows, so `4.2` matches `4.2137`.
+
+Because it runs live, the answer stays correct as your data changes. Keep the result small (aggregate rather than listing thousands of rows), and query the same tables the agent uses. Check the SQL before you save it: a wrong answer fails every run.
+
+### Checking the reply with `criteria`
+
+Criteria are plain sentences, such as "Says which month it counted" or "Uses the orders table". An AI grader reads the whole conversation, including the agent's queries, and decides whether each one holds. Start a criterion with "If" to apply it only when that situation happens: "If any data is missing, says so instead of guessing".
+
+`shared_criteria` at the top of the suite are added to every case's own criteria.
+
+### Repeating a case
+
+The agent's replies vary from run to run. For a case that passes only some of the time, `repeat` runs it several times and sets how many attempts must pass:
+
+```yaml
+repeat:
+  times: 3 # 1 to 5 attempts
+  must_pass: 2 # defaults to all of them
+```
+
+Each attempt is a full agent turn on your organization's AI credits, in every run and every pull request check.
+
+### Running as another member
+
+`run_as` runs a case as another active member of your organization, with their access to pages, rows and data. It works like **View as** in the live preview. Use it to check that the agent respects [row-level security](/features/row-level-security) and [page-level access control](/features/page-level-access-control), for example that a viewer can't see salary data. Without `run_as`, a case runs as whoever runs the evals.
+
+## Running evals
+
+Users with the Developer or Admin role can run evals. Open a suite file in the editor and select **Run evals**. Evals run against the branch you're editing, including unpublished changes, so you can test a change before you publish it.
+
+Results appear next to the file as cases finish. For each case you can see whether it passed, the result of each check, the agent's reply, and the result of its `answer_sql`. Select **Stop** to cancel a run, or **Rerun failing** to run only the cases that failed.
+
+Each case, and each attempt of a repeated case, uses one agent turn on your organization's AI credits. Results are kept for 35 days.
+
+## Pull request checks
+
+For projects synced with GitHub, Evidence runs the project's eval suites on every pull request that changes `agent/`, `metrics/` or `queries/`, and reports an **Agent evals** check on the pull request.
+
+- The check **fails** when a case regresses: it passes on the base branch and fails on the pull request. It also fails when a suite on the pull request can't be parsed.
+- Cases that also fail on the base branch, and cases that couldn't run (an outage or a credit limit), are listed but don't fail the check.
+- When a pull request changes a suite, the check runs that suite's base-branch version. The changes run once they merge.
+- The check shows which cases failed and why, without the agent's replies or data, because anyone who can read the repository can read its checks. See the details in Studio.
+
+Pull request checks run with the access of the first developer or admin who runs the project's evals in Studio. If that person leaves or loses the role, the next developer or admin to run the evals takes over. To stop the checks running with your access, revoke the **agent-evals** token under **CLI Tokens** on your **Access tokens** settings page.
+
+Pull request checks can use up to 1,000 agent turns per project each month (UTC). When a project reaches the limit, the check is skipped until the next month. You can still run evals from the editor.

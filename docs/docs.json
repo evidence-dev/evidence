@@ -762,6 +762,7 @@
               "features/page-level-access-control",
               "features/row-level-security",
               "features/evidence-agent",
+              "features/agent-evals",
               "features/translations",
               "features/embedded-analytics",
               "features/scheduled-reports"

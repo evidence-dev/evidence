@@ -100,6 +100,10 @@ The dashboard covers one calendar month at a time. Use the arrows next to the mo
 
 Quality, outcome, and topic come from analyzing each conversation. Select **Analyze conversations** to analyze any new conversations, or conversations that have grown since they were last analyzed. Conversations that have not been analyzed show **Not analyzed**.
 
+## Test the agent with evals
+
+To check that changes to context and skills improve the agent's answers, write [agent evals](/features/agent-evals) in `agent/evals/`: questions with known answers that run from the editor and on every pull request.
+
 ## Beyond Evidence Studio
 
 The Evidence Agent is available in Studio's chat, and the same context and skills are exposed to external AI clients (such as Claude and ChatGPT) through the Studio MCP server's [`get_context`](/mcp/studio) tool — so a connected assistant sees the same instructions and available skills as the in-app agent.
