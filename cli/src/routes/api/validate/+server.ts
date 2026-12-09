@@ -27,7 +27,7 @@ import { getProjectCwd } from '$lib/server/project-cwd';
 import { loadTranslations } from '$lib/server/translations.server';
 import { resolveProjectSettings } from '$lib/server/project-settings.server';
 import { loadConnectionConfig } from '$cli/connection';
-import { schemaAllowlist } from '@evidence/core/connectors/schema-allowlist';
+import { cliSchemaAllowlist } from '$cli/connection/schema-allowlist';
 import { loadProjectConfig } from '$cli/project-config/load-config';
 import { loadCredentials } from '$lib/auth/credentials.server';
 import { ServerQueryService, type ConnectionType } from '$lib/server/ServerQueryService';
@@ -242,7 +242,7 @@ async function loadMetadata(cwd: string): Promise<{
 	try {
 		const config = await loadConnectionConfig(cwd);
 		if (config) connectionType = config.type;
-		if (config) allowlist = schemaAllowlist(config.type, config);
+		if (config) allowlist = cliSchemaAllowlist(config);
 	} catch (e) {
 		return {
 			metadata: undefined,
