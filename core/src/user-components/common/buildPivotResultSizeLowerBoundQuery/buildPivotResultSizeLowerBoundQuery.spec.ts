@@ -1,5 +1,8 @@
 import { describe, test, expect, it } from 'vitest';
 import { buildPivotResultSizeLowerBoundQuery } from './buildPivotResultSizeLowerBoundQuery';
+import { ClickHouseDialect, FabricDialect, SqlServerDialect } from '../../../sql-dialect';
+
+const clickhouse = new ClickHouseDialect();
 
 describe('buildPivotResultSizeLowerBoundQuery', () => {
 	it('supports aggregations in pivots', () => {
@@ -11,22 +14,28 @@ describe('buildPivotResultSizeLowerBoundQuery', () => {
 		const expected = `
 WITH
 	detail_combos AS (
-		SELECT DISTINCT category, year(date)
+		SELECT * FROM (SELECT DISTINCT category, year(date)
 		FROM order_details
-		LIMIT 1001
+) AS __ev_limit_wrap LIMIT 1001
 	),
 	pivot_combos AS (
-		SELECT DISTINCT year(date)
+		SELECT * FROM (SELECT DISTINCT year(date)
 		FROM order_details
-		LIMIT 1001
+) AS __ev_limit_wrap LIMIT 1001
 	)
 SELECT
-	(SELECT COUNT(*) FROM detail_combos) > 1000 AS exceeds_lower_bound,
+	CASE WHEN (SELECT COUNT(*) FROM detail_combos) > 1000 THEN 1 ELSE 0 END AS exceeds_lower_bound,
 	0 AS exceeds_column_limit,
 	1 + (SELECT COUNT(*) FROM pivot_combos) * 1 AS estimated_columns
 		`;
 
-		const actual = buildPivotResultSizeLowerBoundQuery(dimensions, pivots, table, lowerBound);
+		const actual = buildPivotResultSizeLowerBoundQuery(
+			clickhouse,
+			dimensions,
+			pivots,
+			table,
+			lowerBound
+		);
 		expect(actual.trim()).toEqual(expected.trim());
 	});
 
@@ -38,7 +47,13 @@ SELECT
 
 		const expected = `SELECT 1`;
 
-		const actual = buildPivotResultSizeLowerBoundQuery(dimensions, pivots, table, lowerBound);
+		const actual = buildPivotResultSizeLowerBoundQuery(
+			clickhouse,
+			dimensions,
+			pivots,
+			table,
+			lowerBound
+		);
 		expect(actual.trim()).toEqual(expected.trim());
 	});
 
@@ -51,17 +66,23 @@ SELECT
 		const expected = `
 WITH
 	detail_combos AS (
-		SELECT DISTINCT pivot1
+		SELECT * FROM (SELECT DISTINCT pivot1
 		FROM my_table
-		LIMIT 1001
+) AS __ev_limit_wrap LIMIT 1001
 	)
 SELECT
-	(SELECT COUNT(*) FROM detail_combos) > 1000 AS exceeds_lower_bound,
+	CASE WHEN (SELECT COUNT(*) FROM detail_combos) > 1000 THEN 1 ELSE 0 END AS exceeds_lower_bound,
 	0 AS exceeds_column_limit,
 	0 + (SELECT COUNT(*) FROM detail_combos) * 1 AS estimated_columns
 		`;
 
-		const actual = buildPivotResultSizeLowerBoundQuery(dimensions, pivots, table, lowerBound);
+		const actual = buildPivotResultSizeLowerBoundQuery(
+			clickhouse,
+			dimensions,
+			pivots,
+			table,
+			lowerBound
+		);
 		expect(actual.trim()).toEqual(expected.trim());
 	});
 
@@ -74,17 +95,23 @@ SELECT
 		const expected = `
 WITH
 	detail_combos AS (
-		SELECT DISTINCT dimension1
+		SELECT * FROM (SELECT DISTINCT dimension1
 		FROM my_table
-		LIMIT 1001
+) AS __ev_limit_wrap LIMIT 1001
 	)
 SELECT
-	(SELECT COUNT(*) FROM detail_combos) > 1000 AS exceeds_lower_bound,
+	CASE WHEN (SELECT COUNT(*) FROM detail_combos) > 1000 THEN 1 ELSE 0 END AS exceeds_lower_bound,
 	0 AS exceeds_column_limit,
 	1 + 1 AS estimated_columns
 		`;
 
-		const actual = buildPivotResultSizeLowerBoundQuery(dimensions, pivots, table, lowerBound);
+		const actual = buildPivotResultSizeLowerBoundQuery(
+			clickhouse,
+			dimensions,
+			pivots,
+			table,
+			lowerBound
+		);
 		expect(actual.trim()).toEqual(expected.trim());
 	});
 
@@ -97,22 +124,28 @@ SELECT
 		const expected = `
 WITH
 	detail_combos AS (
-		SELECT DISTINCT d1, p1
+		SELECT * FROM (SELECT DISTINCT d1, p1
 		FROM my_table
-		LIMIT 1001
+) AS __ev_limit_wrap LIMIT 1001
 	),
 	pivot_combos AS (
-		SELECT DISTINCT p1
+		SELECT * FROM (SELECT DISTINCT p1
 		FROM my_table
-		LIMIT 1001
+) AS __ev_limit_wrap LIMIT 1001
 	)
 SELECT
-	(SELECT COUNT(*) FROM detail_combos) > 1000 AS exceeds_lower_bound,
+	CASE WHEN (SELECT COUNT(*) FROM detail_combos) > 1000 THEN 1 ELSE 0 END AS exceeds_lower_bound,
 	0 AS exceeds_column_limit,
 	1 + (SELECT COUNT(*) FROM pivot_combos) * 1 AS estimated_columns
 		`;
 
-		const actual = buildPivotResultSizeLowerBoundQuery(dimensions, pivots, table, lowerBound);
+		const actual = buildPivotResultSizeLowerBoundQuery(
+			clickhouse,
+			dimensions,
+			pivots,
+			table,
+			lowerBound
+		);
 		expect(actual.trim()).toEqual(expected.trim());
 	});
 
@@ -125,22 +158,28 @@ SELECT
 		const expected = `
 WITH
 	detail_combos AS (
-		SELECT DISTINCT dimension1, dimension2, pivot1, pivot2
+		SELECT * FROM (SELECT DISTINCT dimension1, dimension2, pivot1, pivot2
 		FROM my_table
-		LIMIT 1001
+) AS __ev_limit_wrap LIMIT 1001
 	),
 	pivot_combos AS (
-		SELECT DISTINCT pivot1, pivot2
+		SELECT * FROM (SELECT DISTINCT pivot1, pivot2
 		FROM my_table
-		LIMIT 1001
+) AS __ev_limit_wrap LIMIT 1001
 	)
 SELECT
-	(SELECT COUNT(*) FROM detail_combos) > 1000 AS exceeds_lower_bound,
+	CASE WHEN (SELECT COUNT(*) FROM detail_combos) > 1000 THEN 1 ELSE 0 END AS exceeds_lower_bound,
 	0 AS exceeds_column_limit,
 	2 + (SELECT COUNT(*) FROM pivot_combos) * 1 AS estimated_columns
 		`;
 
-		const actual = buildPivotResultSizeLowerBoundQuery(dimensions, pivots, table, lowerBound);
+		const actual = buildPivotResultSizeLowerBoundQuery(
+			clickhouse,
+			dimensions,
+			pivots,
+			table,
+			lowerBound
+		);
 		expect(actual.trim()).toEqual(expected.trim());
 	});
 
@@ -154,24 +193,25 @@ SELECT
 		const expected = `
 WITH
 	detail_combos AS (
-		SELECT DISTINCT category, item_name
+		SELECT * FROM (SELECT DISTINCT category, item_name
 		FROM order_details
 		WHERE date >= toDate('2024-01-01')
-		LIMIT 1001
+) AS __ev_limit_wrap LIMIT 1001
 	),
 	pivot_combos AS (
-		SELECT DISTINCT item_name
+		SELECT * FROM (SELECT DISTINCT item_name
 		FROM order_details
 		WHERE date >= toDate('2024-01-01')
-		LIMIT 1001
+) AS __ev_limit_wrap LIMIT 1001
 	)
 SELECT
-	(SELECT COUNT(*) FROM detail_combos) > 1000 AS exceeds_lower_bound,
+	CASE WHEN (SELECT COUNT(*) FROM detail_combos) > 1000 THEN 1 ELSE 0 END AS exceeds_lower_bound,
 	0 AS exceeds_column_limit,
 	1 + (SELECT COUNT(*) FROM pivot_combos) * 1 AS estimated_columns
 		`;
 
 		const actual = buildPivotResultSizeLowerBoundQuery(
+			clickhouse,
 			dimensions,
 			pivots,
 			table,
@@ -192,22 +232,23 @@ SELECT
 		const expected = `
 WITH
 	detail_combos AS (
-		SELECT DISTINCT category, month
+		SELECT * FROM (SELECT DISTINCT category, month
 		FROM orders
-		LIMIT 25001
+) AS __ev_limit_wrap LIMIT 25001
 	),
 	pivot_combos AS (
-		SELECT DISTINCT month
+		SELECT * FROM (SELECT DISTINCT month
 		FROM orders
-		LIMIT 101
+) AS __ev_limit_wrap LIMIT 101
 	)
 SELECT
-	(SELECT COUNT(*) FROM detail_combos) > 25000 AS exceeds_lower_bound,
-	1 + (SELECT COUNT(*) FROM pivot_combos) * 2 > 100 AS exceeds_column_limit,
+	CASE WHEN (SELECT COUNT(*) FROM detail_combos) > 25000 THEN 1 ELSE 0 END AS exceeds_lower_bound,
+	CASE WHEN 1 + (SELECT COUNT(*) FROM pivot_combos) * 2 > 100 THEN 1 ELSE 0 END AS exceeds_column_limit,
 	1 + (SELECT COUNT(*) FROM pivot_combos) * 2 AS estimated_columns
 		`;
 
 		const actual = buildPivotResultSizeLowerBoundQuery(
+			clickhouse,
 			dimensions,
 			pivots,
 			table,
@@ -218,4 +259,41 @@ SELECT
 		);
 		expect(actual.trim()).toEqual(expected.trim());
 	});
+
+	test.each([new SqlServerDialect(), new FabricDialect()])(
+		'emits T-SQL row limits and integer flags for $name',
+		(dialect) => {
+			const expected = `
+WITH
+	detail_combos AS (
+		SELECT TOP 25001 * FROM (SELECT DISTINCT TicketCategory AS "ticketcategory", Season AS "season"
+		FROM tickets
+		WHERE (SportCode = 'FB')
+) AS __ev_limit_wrap
+	),
+	pivot_combos AS (
+		SELECT TOP 101 * FROM (SELECT DISTINCT Season AS "season"
+		FROM tickets
+		WHERE (SportCode = 'FB')
+) AS __ev_limit_wrap
+	)
+SELECT
+	CASE WHEN (SELECT COUNT(*) FROM detail_combos) > 25000 THEN 1 ELSE 0 END AS exceeds_lower_bound,
+	CASE WHEN 1 + (SELECT COUNT(*) FROM pivot_combos) * 2 > 100 THEN 1 ELSE 0 END AS exceeds_column_limit,
+	1 + (SELECT COUNT(*) FROM pivot_combos) * 2 AS estimated_columns
+		`;
+
+			const actual = buildPivotResultSizeLowerBoundQuery(
+				dialect,
+				['TicketCategory AS "ticketcategory"'],
+				['Season AS "season"'],
+				'tickets',
+				25000,
+				"WHERE (SportCode = 'FB')",
+				100,
+				2
+			);
+			expect(actual.trim()).toEqual(expected.trim());
+		}
+	);
 });

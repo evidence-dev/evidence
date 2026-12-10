@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { buildPivotResultSizeLowerBoundQuery } from './buildPivotResultSizeLowerBoundQuery';
+import { ClickHouseDialect } from '../../../sql-dialect';
+
+const clickhouse = new ClickHouseDialect();
 
 describe('User LIMIT in pivot check', () => {
 	it('should use user limit when smaller than lowerBound', () => {
@@ -13,6 +16,7 @@ describe('User LIMIT in pivot check', () => {
 		const userLimit = 100; // User specified LIMIT 100
 
 		const result = buildPivotResultSizeLowerBoundQuery(
+			clickhouse,
 			dimensions,
 			pivots,
 			table,
@@ -39,6 +43,7 @@ describe('User LIMIT in pivot check', () => {
 		const userLimit = 50000; // User specified LIMIT 50000 (larger than default)
 
 		const result = buildPivotResultSizeLowerBoundQuery(
+			clickhouse,
 			dimensions,
 			pivots,
 			table,
@@ -65,6 +70,7 @@ describe('User LIMIT in pivot check', () => {
 		const userLimit = undefined; // No user limit
 
 		const result = buildPivotResultSizeLowerBoundQuery(
+			clickhouse,
 			dimensions,
 			pivots,
 			table,
@@ -90,6 +96,7 @@ describe('User LIMIT in pivot check', () => {
 		const userLimit = 200;
 
 		const result = buildPivotResultSizeLowerBoundQuery(
+			clickhouse,
 			dimensions,
 			pivots,
 			table,
@@ -115,6 +122,7 @@ describe('User LIMIT in pivot check', () => {
 
 		// BEFORE fix: no user limit passed
 		const before = buildPivotResultSizeLowerBoundQuery(
+			clickhouse,
 			dimensions,
 			pivots,
 			table,
@@ -129,6 +137,7 @@ describe('User LIMIT in pivot check', () => {
 
 		// AFTER fix: user limit is passed
 		const after = buildPivotResultSizeLowerBoundQuery(
+			clickhouse,
 			dimensions,
 			pivots,
 			table,

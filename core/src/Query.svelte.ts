@@ -989,6 +989,7 @@ export class Query<RowType extends AnyRowType = AnyRowType> {
 		const userLimit = this.query.limit;
 
 		const checkSql = buildPivotResultSizeLowerBoundQuery(
+			this.deps.connection.dialect,
 			dimensions,
 			pivots,
 			tableExpression,
