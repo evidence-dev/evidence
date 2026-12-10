@@ -121,11 +121,11 @@ The command waits for the run and exits with code 0 when every case passed, and 
 
 For projects synced with GitHub, Evidence runs the project's eval suites on every pull request that changes `agent/`, `metrics/` or `queries/`, and reports an **Agent evals** check on the pull request.
 
-- The check **fails** when a case regresses: it passes on the base branch and fails on the pull request. It also fails when a suite on the pull request can't be parsed.
-- Cases that also fail on the base branch, and cases that couldn't run (an outage or a credit limit), are listed but don't fail the check.
+- The check **fails** only when the pull request introduces a new failure: a case that passes on the base branch and fails on the pull request. It also fails when a suite on the pull request can't be parsed.
+- Cases that already fail on the base branch weren't caused by the pull request, so they're listed but don't fail the check. The same goes for cases that couldn't run (an outage or a credit limit).
 - When a pull request changes a suite, the check runs that suite's base-branch version. The changes run once they merge.
 - The check shows which cases failed and why, without the agent's replies or data, because anyone who can read the repository can read its checks. See the details in Studio.
 
-Pull request checks run with the access of the first developer or admin who runs the project's evals in Studio. If that person leaves or loses the role, the next developer or admin to run the evals takes over. To stop the checks running with your access, revoke the **agent-evals** token under **CLI Tokens** on your **Access tokens** settings page.
+Pull request checks run with the access of the first developer or admin who runs the project's evals in Studio. They keep using that person's access until they leave, lose the role, or revoke it; then the next developer or admin to run the evals takes over. To stop the checks running with your access, revoke the **agent-evals** token under **CLI Tokens** on your **Access tokens** settings page.
 
 Pull request checks can use up to 1,000 agent turns per project each month (UTC). When a project reaches the limit, the check is skipped until the next month. You can still run evals from the editor.
