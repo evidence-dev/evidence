@@ -10,7 +10,7 @@ import {
 } from './output.ts';
 import { INIT_WAREHOUSES, parseWarehouse, type InitWarehouse } from './init/connection-template.ts';
 
-export const VERSION = '0.12.2';
+export const VERSION = '0.13.0';
 
 export const BANNER = `
   evidence
@@ -40,6 +40,9 @@ Data
   connectors  List connectors and health
   models      List models and refresh status
   lineage     Show where connections and tables are used
+
+Agent
+  evals       Run a project's agent eval suites on Studio (run|status|cancel)
 
 Query usage
   evidence query "SELECT ..."        Run inline SQL
@@ -96,6 +99,7 @@ export type Command =
 	| 'validate'
 	| 'migrate'
 	| 'lineage'
+	| 'evals'
 	| 'docs'
 	| 'token'
 	| 'upgrade'
@@ -146,6 +150,8 @@ export interface ParsedArgs {
 	lineageArgs: string[];
 	/** Branch for lineage command */
 	lineageBranch: string | null;
+	/** Every token after `evals`, parsed by the evals command */
+	evalsArgs: string[];
 	/** Override for the project directory (chdirs before running) */
 	project: string | null;
 	/** Project name (--name); used when creating a new project (publish/launch) */
@@ -171,7 +177,7 @@ export interface ParsedArgs {
 }
 
 /** Flags that consume the following token as their value. */
-const VALUE_FLAGS = new Set([
+export const VALUE_FLAGS = new Set([
 	'--format',
 	'--limit',
 	'-l',
@@ -191,7 +197,7 @@ const VALUE_FLAGS = new Set([
 ]);
 
 /** Boolean flags (no value). */
-const BOOLEAN_FLAGS = new Set([
+export const BOOLEAN_FLAGS = new Set([
 	'--all',
 	'--verbose',
 	'-v',
@@ -312,6 +318,7 @@ export function parseArgs(): ParsedArgs {
 		schemaTable: null,
 		lineageArgs: [],
 		lineageBranch: null,
+		evalsArgs: [],
 		project: null,
 		publishName: null,
 		branch: null,
@@ -359,6 +366,7 @@ export function parseArgs(): ParsedArgs {
 		'validate',
 		'migrate',
 		'lineage',
+		'evals',
 		'docs',
 		'upgrade',
 		'telemetry',
@@ -424,6 +432,7 @@ export function parseArgs(): ParsedArgs {
 	else if (firstArg === 'validate') command = 'validate';
 	else if (firstArg === 'migrate') command = 'migrate';
 	else if (firstArg === 'lineage') command = 'lineage';
+	else if (firstArg === 'evals') command = 'evals';
 	else if (firstArg === 'docs') command = 'docs';
 	else if (firstArg === 'upgrade') command = 'upgrade';
 	else if (firstArg === 'telemetry') command = 'telemetry';
@@ -620,6 +629,8 @@ export function parseArgs(): ParsedArgs {
 		lineageArgs = remaining.filter((a, i) => !a.startsWith('-') && i !== branchValueIdx);
 	}
 
+	const evalsArgs = command === 'evals' ? args.slice(1) : [];
+
 	return {
 		...base,
 		command,
@@ -637,6 +648,7 @@ export function parseArgs(): ParsedArgs {
 		schemaTable,
 		lineageArgs,
 		lineageBranch,
+		evalsArgs,
 		project,
 		publishName,
 		branch,

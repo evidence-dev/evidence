@@ -105,6 +105,18 @@ Results appear next to the file as cases finish. For each case you can see wheth
 
 Each case, and each attempt of a repeated case, uses one agent turn on your organization's AI credits. Results are kept for 35 days.
 
+### Running evals from the CLI
+
+You can also run evals with the [Evidence CLI](/cli). Run this from your project folder, passing your project's slug:
+
+```bash
+evidence evals run my-project
+```
+
+The run uses the `agent/` files in your folder, so you can test changes to context, skills and evals before you push them. Pages and data come from Studio's copy of your current git branch, or the published branch if Studio doesn't have it yet. Add `--branch <name>` to run Studio's copy of a branch instead, and `--suite <name>` or `--case <suite>/<id>` to run only some cases.
+
+The command waits for the run and exits with code 0 when every case passed, and 1 when any case failed. Use `evidence evals status <run-id>` to check a run and `evidence evals cancel <run-id>` to stop one.
+
 ## Pull request checks
 
 For projects synced with GitHub, Evidence runs the project's eval suites on every pull request that changes `agent/`, `metrics/` or `queries/`, and reports an **Agent evals** check on the pull request.

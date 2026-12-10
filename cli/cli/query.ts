@@ -108,7 +108,7 @@ async function getSql(options: QueryOptions): Promise<string> {
 	return readStdin();
 }
 
-function studioAuthCookie(credentials: StoredCredentials): string | undefined {
+export function studioAuthCookie(credentials: StoredCredentials): string | undefined {
 	if (credentials.aptToken) return `studio-apt=${credentials.aptToken}`;
 	if (credentials.sealedSession) return `wos-session=${credentials.sealedSession}`;
 	return undefined;

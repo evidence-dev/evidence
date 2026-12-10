@@ -188,6 +188,18 @@ evidence docs search "chart"          # Search docs
 evidence docs component bar_chart     # Component details
 ```
 
+### `evidence evals`
+
+Run the project's [agent evals](/features/agent-evals) on Evidence Studio. `evals run` uses the `agent/` folder in the current directory unless you pass `--branch`.
+
+```bash
+evidence evals run my-project                          # Test your local agent/ files
+evidence evals run my-project --branch main            # Run Studio's copy of a branch
+evidence evals run my-project --case revenue/total-2024
+evidence evals status <run-id> --wait
+evidence evals cancel <run-id>
+```
+
 ## Authentication
 
 ### `evidence signup`

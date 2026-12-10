@@ -29,6 +29,7 @@ import { printResult, fail, EXIT_USAGE } from './output.ts';
 import { listConnectors } from './connectors.ts';
 import { listModelsCommand } from './models.ts';
 import { lineageCommand } from './lineage.ts';
+import { evalsCommand } from './evals.ts';
 import { validate } from './validate.ts';
 import { migrate } from './migrate/migrate.ts';
 import { docs } from './docs.ts';
@@ -342,6 +343,10 @@ try {
 				...args.output,
 				branch: args.lineageBranch ?? undefined
 			});
+			break;
+
+		case 'evals':
+			await evalsCommand(args.evalsArgs, args.output);
 			break;
 
 		case 'validate':
