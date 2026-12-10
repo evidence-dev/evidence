@@ -20,7 +20,11 @@ import type { MotherduckCredentials } from '@evidence/core/connectors/motherduck
 import type { AthenaCredentials } from '@evidence/core/connectors/athena/credentials';
 import type { Column } from '@evidence/core/user-components/interfaces/query-service';
 
-export type SnowflakeConnectionConfig = { type: 'snowflake' } & SnowflakeCredentials;
+// `devSchemas` isn't a credential; the schema browser lists them alongside production, as Studio does.
+export type SnowflakeConnectionConfig = {
+	type: 'snowflake';
+	devSchemas?: string[];
+} & SnowflakeCredentials;
 
 // `datasets` isn't a credential, but Metadata needs it to introspect INFORMATION_SCHEMA.
 export type BigQueryConnectionConfig = {

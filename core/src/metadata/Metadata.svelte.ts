@@ -11,7 +11,7 @@ import { getDatabricksToJsType } from '../connectors/databricks/type-mapping';
 import { getAthenaToJsType } from '../connectors/athena/type-mapping';
 import { getPostgresToJsType } from '../connectors/postgres/type-mapping';
 import { getRedshiftToJsType } from '../connectors/redshift/type-mapping';
-import { escapeRedshiftStringLiteral } from '../sql-dialect/common';
+import { escapeBackslashStringLiteral, escapeRedshiftStringLiteral } from '../sql-dialect/common';
 import { getMotherduckToJsType } from '../connectors/motherduck/type-mapping';
 import { TableMetadata } from './TableMetadata.svelte';
 import { groupColumnsByTable } from './group-columns';
@@ -505,7 +505,7 @@ export class Metadata {
 		try {
 			const schemaFilter =
 				this.#schemaAllowlist.length > 0
-					? `WHERE TABLE_SCHEMA IN (${this.#schemaAllowlist.map((s) => `'${s.replace(/'/g, "''")}'`).join(', ')})`
+					? `WHERE TABLE_SCHEMA IN (${this.#schemaAllowlist.map((s) => `'${escapeBackslashStringLiteral(s)}'`).join(', ')})`
 					: `WHERE TABLE_SCHEMA <> 'INFORMATION_SCHEMA'`;
 
 			const [columnsResult, viewsResult] = await Promise.all([

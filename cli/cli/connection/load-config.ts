@@ -109,7 +109,7 @@ export async function loadConnectionConfig(cwd: string): Promise<ConnectionConfi
 		}
 		const data = parseOrThrow(snowflakeConnectionSchema, obj);
 		const credentials = await resolveSnowflakeCredentials(data, { cwd });
-		return { type: 'snowflake', ...credentials };
+		return { type: 'snowflake', ...credentials, devSchemas: data.environments?.devSchemas ?? [] };
 	}
 
 	if (obj.type === 'bigquery') {
