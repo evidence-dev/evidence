@@ -701,6 +701,22 @@
     {
       "source": "/guides/pdf-scheduled-reports",
       "destination": "/guides/designing-reports-for-pdf"
+    },
+    {
+      "source": "/features/agent",
+      "destination": "/features/evidence-agent"
+    },
+    {
+      "source": "/components/area_map",
+      "destination": "/components/area_layer"
+    },
+    {
+      "source": "/deployment/self-host/windows-iis",
+      "destination": "/self-host"
+    },
+    {
+      "source": "/deployment/self-hosting",
+      "destination": "/self-host"
     }
   ],
   "navigation": {
