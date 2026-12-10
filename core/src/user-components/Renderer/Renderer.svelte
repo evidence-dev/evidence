@@ -11,6 +11,7 @@
 	import { getConnectionRegistryOptional } from '../../connection/context';
 	import { getProjectSettingsContext } from '../../project-settings.context';
 	import { connectionForReferenceString } from '../common/connection-for-attributes';
+	import { getLocaleContext } from '../../locale/locale.context.svelte';
 
 	type Props = {
 		tree: RenderableTreeNode;
@@ -24,6 +25,7 @@
 	const inlineQueries = getInlineQueriesContext();
 	const connections = getConnectionRegistryOptional();
 	const projectSettings = getProjectSettingsContext();
+	const locale = getLocaleContext();
 
 	$effect(() => {
 		if (!rootEl) return;
@@ -39,7 +41,8 @@
 					defaultConnection: connections.default,
 					connectionFor: (data) =>
 						connections.get(data ? connectionForReferenceString(data, inlineQueries) : undefined),
-					projectSettings
+					projectSettings,
+					formatValue: locale.formatValue
 				},
 				mode
 			)

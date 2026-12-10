@@ -19,6 +19,13 @@ import {
 } from '../user-components/tags/repeat/build-repeat-query-config';
 import { RepeatFilter } from '../user-components/tags/repeat/RepeatFilter.svelte';
 import { logger } from '../shims/logger';
+import { componentSqlEnv, projectAnchorDate } from '../user-components/component-sql';
+import {
+	valueSql,
+	resolveValueSqlInputs,
+	type ValueSqlProps
+} from '../user-components/tags/value/sql';
+import { formatValue, type LocalizedFormatValue } from '../user-components/formatValue';
 import { headingSectionKey, type RepeatIteration } from './section-key';
 
 export type OutlineMode = 'print' | 'screen';
@@ -41,6 +48,8 @@ export type OutlineDeps = {
 	/** Connection an `if` query with this `data` runs against. */
 	connectionFor: (data: string | undefined) => Connection;
 	projectSettings?: () => ProjectSettings & { computedDefaultDateRangeEnd?: string };
+	/** The page's localized formatter, so labels match the rendered heading. */
+	formatValue?: LocalizedFormatValue;
 };
 
 type IterationState = { chain: RepeatIteration[]; columns: Map<string, string> };
@@ -164,7 +173,7 @@ async function walk(
 			{
 				type: 'heading',
 				headingId: node.attributes['data-heading-id'] as string,
-				label: headingLabel(node, scope, deps),
+				label: await headingLabel(node, scope, deps),
 				level,
 				chain: scope.iteration.chain
 			}
@@ -174,13 +183,13 @@ async function walk(
 	return walkChildren(node.children, scope, deps, mode);
 }
 
-function headingLabel(node: Tag, scope: Scope, deps: OutlineDeps): string {
+async function headingLabel(node: Tag, scope: Scope, deps: OutlineDeps): Promise<string> {
 	const { processor } = resolversFor(scope, deps);
-	const textOf = (n: RenderableTreeNode | RenderableTreeNode[]): string => {
+	const textOf = async (n: RenderableTreeNode | RenderableTreeNode[]): Promise<string> => {
 		if (n === null || n === undefined) return '';
 		if (typeof n === 'string') return n;
 		if (typeof n === 'number') return String(n);
-		if (Array.isArray(n)) return n.map(textOf).join('');
+		if (Array.isArray(n)) return (await Promise.all(n.map(textOf))).join('');
 		if (!Markdoc.Tag.isTag(n)) return '';
 		if (n.name === 'ReactiveVariable') {
 			const template = `{{${n.attributes.expression}}}`;
@@ -191,9 +200,40 @@ function headingLabel(node: Tag, scope: Scope, deps: OutlineDeps): string {
 				return template;
 			}
 		}
-		return n.children.map(textOf).join('');
+		if (n.name === 'value') return valueText(n, scope, deps);
+		return (await Promise.all(n.children.map(textOf))).join('');
 	};
-	return textOf(node.children).trim().slice(0, 80) || 'Untitled section';
+	return (await textOf(node.children)).trim().slice(0, 80) || 'Untitled section';
+}
+
+// Headings built from `{% value %}` (e.g. one per repeat iteration) need the value's query run.
+async function valueText(node: Tag, scope: Scope, deps: OutlineDeps): Promise<string> {
+	const attrs = node.attributes as ValueSqlProps;
+	const { processor, resolveText } = resolversFor(scope, deps);
+	const connection = deps.connectionFor(attrs.data);
+	const env = componentSqlEnv({
+		variableProcessor: processor,
+		dialect: connection.dialect,
+		metricsCatalog: undefined,
+		projectSettings: deps.projectSettings?.(),
+		filterContexts: filterContextsOf(scope, deps),
+		inlineQueries: deps.inlineQueries
+	});
+	const inputs = resolveValueSqlInputs(attrs, env);
+	const config = valueSql.queries(attrs, env, undefined).find((q) => q.role === 'data')?.config;
+	if (!config) return '';
+	try {
+		const { rows, columns } = await runQuery(connection, config, scope, deps);
+		const alias = processColumnExpression({ value: inputs.value ?? '' }, connection.dialect).alias;
+		const value = rows[0]?.[alias];
+		if (value === undefined || value === null) return '';
+		const format = deps.formatValue ?? formatValue;
+		const columnType = columns.find((c) => c.name === alias)?.jsType;
+		return format(value, resolveText(attrs.fmt), undefined, undefined, columnType);
+	} catch (err) {
+		logger.warn({ err }, '[resolveOutline] heading value query failed');
+		return '';
+	}
 }
 
 async function runQuery(
@@ -201,20 +241,24 @@ async function runQuery(
 	config: SQLQueryConfig,
 	scope: Scope,
 	deps: OutlineDeps
-): Promise<Record<string, unknown>[]> {
+): Promise<{ rows: Record<string, unknown>[]; columns: { name: string; jsType?: string }[] }> {
+	const projectSettings = deps.projectSettings?.();
 	const { sql, error } = generateSQLQuery(
 		config,
 		filterContextsOf(scope, deps),
 		deps.inlineQueries,
-		undefined,
-		deps.projectSettings?.().first_day_of_week,
+		projectAnchorDate(projectSettings, () => new Date()),
+		projectSettings?.first_day_of_week,
 		connection.dialect
 	);
 	if (error || !sql) throw new Error(error ?? 'Failed to generate SQL');
 	const result = await connection.query(sql);
 	// The query service reports warehouse failures in the result rather than rejecting.
 	if (result.error) throw new Error(result.error);
-	return result.rows as Record<string, unknown>[];
+	return {
+		rows: result.rows as Record<string, unknown>[],
+		columns: (result.columns ?? []) as { name: string; jsType?: string }[]
+	};
 }
 
 async function branchMatches(branch: Tag, scope: Scope, deps: OutlineDeps): Promise<boolean> {
@@ -234,7 +278,7 @@ async function branchMatches(branch: Tag, scope: Scope, deps: OutlineDeps): Prom
 		...extractSQLProps(attrs),
 		where: resolveSql(attrs.where)
 	};
-	const rows = await runQuery(connection, config, scope, deps);
+	const { rows } = await runQuery(connection, config, scope, deps);
 	const hasRows = Number(rows[0]?.row_count ?? 0) > 0;
 	return attrs.condition === 'no_rows' ? !hasRows : hasRows;
 }
@@ -284,7 +328,7 @@ async function repeatValues(node: Tag, scope: Scope, deps: OutlineDeps): Promise
 		where: resolveSql(attrs.where),
 		dialect: connection.dialect
 	});
-	const rows = await runQuery(connection, config, scope, deps);
+	const { rows } = await runQuery(connection, config, scope, deps);
 	return rows.map((r) => r.value);
 }
 

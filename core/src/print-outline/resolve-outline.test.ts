@@ -7,6 +7,7 @@ import { defaultDialect } from '../sql-dialect';
 import type { Connection } from '../connection/types';
 import { resolveOutline, type OutlineDeps, type OutlineMode } from './resolve-outline';
 import { headingSectionKey } from './section-key';
+import { processColumnExpression } from '../user-components/common/sql-expression-utils';
 
 const tag = (
 	name: string,
@@ -303,5 +304,22 @@ describe('resolveOutline', () => {
 		const { deps } = setup();
 		const tree = doc(h(1, 'Top'), tag('modal', {}, [h(2, 'Inside modal')]));
 		expect((await summarize(tree, deps)).map((s) => s.label)).toEqual(['Top']);
+	});
+
+	it('labels a heading built from a value tag with its queried, formatted value', async () => {
+		const alias = processColumnExpression({ value: 'any(heading)' }, defaultDialect).alias;
+		const { deps } = setup((sql) => {
+			if (sql.includes('region_table')) return ['East', 'West'].map((value) => ({ value }));
+			if (sql.includes('headings')) return [{ [alias]: sql.includes("'West'") ? 0.5 : 0.25 }];
+			return [];
+		});
+		const valueTag = tag('value', {
+			data: 'headings',
+			value: 'any(heading)',
+			fmt: 'pct0',
+			filters: ['region']
+		});
+		const tree = doc(repeat('region', 'region', [h(2, 'Share ', valueTag)]));
+		expect((await summarize(tree, deps)).map((s) => s.label)).toEqual(['Share 25%', 'Share 50%']);
 	});
 });
