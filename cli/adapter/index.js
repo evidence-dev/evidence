@@ -275,10 +275,12 @@ export default function adapter(options = {}) {
 			const outFile = join(opts.out, opts.binaryName + (isWindows ? '.exe' : ''));
 
 			// Databricks kernel (CLI is Thrift-only) and vite (source-mode only) never load from the binary.
+			// `svelte` condition: some Svelte libraries (e.g. runed 0.28) export nothing else.
 			const bunArgs = [
 				'build',
 				'--compile',
 				'--minify',
+				'--conditions=svelte',
 				'--external',
 				'@databricks/databricks-sql-kernel-*',
 				'--external',

@@ -8,7 +8,13 @@ import { execPath } from 'process';
 import { warnIfStudioUnreachable, describeDevMode, openBrowser } from './server.shared.ts';
 // Auth logic shared with the SvelteKit hook (SSR/API traffic); the static
 // branch below returns before SvelteKit runs, so it must check independently.
-import { authDisabled, checkBasicAuth, SERVE_HARDENED_HEADERS } from './basic-auth.ts';
+import {
+	authDisabled,
+	checkBasicAuth,
+	guardHost,
+	LOCAL_HOSTS,
+	SERVE_HARDENED_HEADERS
+} from './basic-auth.ts';
 import { track } from './telemetry.ts';
 
 // @ts-expect-error - generated at build time
@@ -136,11 +142,9 @@ async function handleStaticRequest(req: Request): Promise<Response | null> {
 export interface ServerOptions {
 	port: number;
 	open: boolean;
-	/** Bind address; null = mode default (dev: 0.0.0.0, serve: 127.0.0.1). */
+	/** Bind address; null = 127.0.0.1. */
 	host: string | null;
 }
-
-const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
 
 export function isServeMode(): boolean {
 	return !!process.env.EVIDENCE_SERVE;
@@ -160,7 +164,7 @@ export async function startServer(options: ServerOptions): Promise<void> {
 	const { port, open } = options;
 
 	const isServe = isServeMode();
-	const host = options.host ?? (isServe ? '127.0.0.1' : '0.0.0.0');
+	const host = options.host ?? '127.0.0.1';
 
 	if (serveRequiresAuth(host)) {
 		console.error(
@@ -195,7 +199,7 @@ export async function startServer(options: ServerOptions): Promise<void> {
 				hostname: host,
 				idleTimeout: 255,
 
-				async fetch(req: Request, bunServer) {
+				fetch: guardHost(host, async (req: Request, bunServer) => {
 					// Serve mode: basic auth must cover static responses too — Bun's
 					// static branch returns before SvelteKit hooks run.
 					if (isServe && !checkBasicAuth(req.headers.get('authorization'))) {
@@ -222,7 +226,7 @@ export async function startServer(options: ServerOptions): Promise<void> {
 							return bunServer.requestIP(req)?.address || '127.0.0.1';
 						}
 					});
-				},
+				}),
 
 				error(e: Error) {
 					console.error('Server error:', e);

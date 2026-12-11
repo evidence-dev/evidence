@@ -10,7 +10,7 @@ import {
 } from './output.ts';
 import { INIT_WAREHOUSES, parseWarehouse, type InitWarehouse } from './init/connection-template.ts';
 
-export const VERSION = '0.13.0';
+export const VERSION = '0.13.1';
 
 export const BANNER = `
   evidence
@@ -170,7 +170,7 @@ export interface ParsedArgs {
 	 * appropriate default (binary: true, running from source: false).
 	 */
 	open: boolean | undefined;
-	/** Bind address for dev/serve (--host); null = mode default. */
+	/** Bind address for dev/serve (--host); null = 127.0.0.1. */
 	host: string | null;
 	/** Subcommand for telemetry; null = status */
 	telemetrySubcommand: TelemetrySubcommand | null;
@@ -465,7 +465,7 @@ export function parseArgs(): ParsedArgs {
 		if (!isNaN(parsed)) port = parsed;
 	}
 
-	// --host <addr> (bind address for dev/serve); null = mode default
+	// --host <addr> (bind address for dev/serve); null = 127.0.0.1
 	let host: string | null = null;
 	const hostIdx = args.findIndex((a) => a === '--host');
 	if (hostIdx !== -1 && args[hostIdx + 1] && !args[hostIdx + 1].startsWith('-')) {

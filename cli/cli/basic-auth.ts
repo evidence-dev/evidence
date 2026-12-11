@@ -45,6 +45,32 @@ export function checkBasicAuth(header: string | null): boolean {
 	return eq(decoded.slice(0, sep), user) && eq(decoded.slice(sep + 1), password);
 }
 
+const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+export const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+
+export function isLoopbackHostHeader(header: string | null): boolean {
+	if (!header) return false;
+	let hostname: string;
+	try {
+		hostname = new URL(`http://${header}`).hostname;
+	} catch {
+		return false;
+	}
+	return LOOPBACK_HOSTNAMES.has(hostname) || hostname.endsWith('.localhost');
+}
+
+export function guardHost<A extends unknown[]>(
+	bindHost: string,
+	handler: (req: Request, ...rest: A) => Response | Promise<Response>
+): (req: Request, ...rest: A) => Response | Promise<Response> {
+	if (!LOCAL_HOSTS.has(bindHost)) return handler;
+	return (req, ...rest) =>
+		isLoopbackHostHeader(req.headers.get('host'))
+			? handler(req, ...rest)
+			: new Response('Forbidden: unexpected Host header', { status: 403 });
+}
+
 /** Headers applied to every response in serve mode. */
 export const SERVE_HARDENED_HEADERS: Record<string, string> = {
 	'X-Content-Type-Options': 'nosniff',
