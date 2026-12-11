@@ -85,7 +85,7 @@ const startupTasks: Promise<unknown>[] =
 		: [track('cli_command', { command: args.command })];
 const skipVersionCheck = ['version', 'upgrade', 'help', 'init', 'telemetry'];
 if (!skipVersionCheck.includes(args.command)) {
-	startupTasks.push(startupVersionCheck());
+	startupTasks.push(startupVersionCheck({ exitIfUnsupported: args.command !== 'serve' }));
 }
 await Promise.all(startupTasks);
 

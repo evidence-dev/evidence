@@ -153,8 +153,10 @@ export async function checkVersion(force = false): Promise<VersionCheckResult | 
 
 /**
  * Run a startup version check. Prints warnings/errors but doesn't block on network.
+ * With `exitIfUnsupported: false` a version below the minimum only warns, so a
+ * long-running deployment (`serve`) keeps running instead of crash-looping.
  */
-export async function startupVersionCheck(): Promise<void> {
+export async function startupVersionCheck({ exitIfUnsupported = true } = {}): Promise<void> {
 	const result = await checkVersion();
 	if (!result) return;
 
@@ -162,7 +164,8 @@ export async function startupVersionCheck(): Promise<void> {
 		console.error(`\n  ✖ Evidence CLI v${VERSION} is no longer supported.`);
 		console.error(`    Minimum required version: v${result.minimum}`);
 		console.error(`    Run \`evidence upgrade\` to update.\n`);
-		process.exit(1);
+		if (exitIfUnsupported) process.exit(1);
+		return;
 	}
 
 	if (result.updateAvailable) {
