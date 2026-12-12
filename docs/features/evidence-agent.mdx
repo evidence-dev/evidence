@@ -87,6 +87,17 @@ The `description` is the only part of a skill loaded up front — it's how the a
 
 New projects already include a starter `agent/context/instructions.md`. To add more context files or skills, use the **Agent config** menu in the editor's project sidebar — it creates a context file or a skill folder with the right structure and a starter template. You can also add the files directly in git.
 
+## Test agent changes
+
+Viewers get changes to `agent/` files only after you publish. Until then, you can try them in the branch's preview chat, which answers with that branch's context and skills.
+
+To open the preview chat, do either of the following:
+
+- Select the chat button in the sidebar of the branch preview.
+- Select the **preview chat** link in the banner above any `agent/` file in the editor. The chat opens in a new tab.
+
+Using a branch's preview chat requires access to that branch's preview, in addition to access to the Evidence Agent itself. Preview chats are listed per branch and stay out of viewers' chat history.
+
 ## Monitor agent usage
 
 Users with the Developer or Admin role can open **AI Observability** from the sidebar to see how report viewers use the Evidence Agent. The page is only available to developers and admins because it shows every viewer's conversations across the organization.

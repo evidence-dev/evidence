@@ -74,7 +74,8 @@
 			"@sveltejs/adapter-vercel>@vercel/nft": ">=1.11.7 <1.11.9",
 			"@posthog/cli>rimraf": ">=6.1.4 <7",
 			"cross-spawn@7": ">=7.1.0 <8",
-			"ws@8": ">=8.23.0 <9"
+			"ws@8": ">=8.23.0 <9",
+			"rollup@4": ">=4.70.0 <5"
 		},
 		"patchedDependencies": {
 			"ssf": "patches/ssf.patch",
