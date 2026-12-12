@@ -37,7 +37,13 @@ function normalizeDateString(raw: string): string {
 	if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
 	// Has an explicit timezone offset → real instant; parse and render UTC.
 	if (OFFSET_RE.test(s)) {
-		const d = new Date(s);
+		// PostgreSQL ISO output can include offset seconds, which Date does not parse.
+		const secondOffset = s.match(/([+-]\d{2}:\d{2}):([0-5]\d)$/);
+		const d = new Date(secondOffset ? s.slice(0, -3) : s);
+		if (secondOffset) {
+			const sign = secondOffset[1].startsWith('-') ? -1 : 1;
+			d.setTime(d.getTime() - sign * Number(secondOffset[2]) * 1000);
+		}
 		return isNaN(d.getTime()) ? s : formatInstantUtc(d);
 	}
 	// Wall-clock (no offset) → normalize the format only; never via `Date`.

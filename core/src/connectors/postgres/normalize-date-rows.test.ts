@@ -35,6 +35,15 @@ describe('normalizeDateRows', () => {
 		expect(rows[0].ts).toBe('2025-01-03 23:30:00');
 	});
 
+	it.each([
+		['1900-01-01 10:00:00+05:21:10', '1900-01-01 04:38:50'],
+		['1890-01-01 23:10:00-05:32:11', '1890-01-02 04:42:11']
+	])('renders historical second-level offset %s in UTC', (input, expected) => {
+		const rows = [{ ts: input }];
+		normalizeDateRows(rows, new Set(['ts']));
+		expect(rows[0].ts).toBe(expected);
+	});
+
 	it('collapses a UTC-midnight TIMESTAMPTZ to a date', () => {
 		const rows = [{ ts: '2025-01-03 00:00:00+00' }];
 		normalizeDateRows(rows, new Set(['ts']));
