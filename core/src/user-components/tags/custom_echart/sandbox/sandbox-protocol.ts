@@ -12,6 +12,29 @@ import {
 } from '../../../sandbox/protocol-base';
 
 export type { SandboxData, SandboxFormatSettings, SandboxMode, SandboxThemes };
+import type {
+	CrossFilterClearMessage,
+	CrossFilterSelectMessage
+} from '../../../sandbox/cross-filter-protocol';
+export {
+	validateCrossFilterClearMessage,
+	validateCrossFilterSelectMessage,
+	type CrossFilterClearMessage,
+	type CrossFilterSelectMessage
+} from '../../../sandbox/cross-filter-protocol';
+
+/**
+ * The parent's cross-filter verdict for the current rows: whether a click may select
+ * (`cross_filter_columns` named and cross-filtering on) and, while a peer selection is
+ * shown, which row indexes stay at full opacity. `null` selected = nothing to highlight.
+ */
+export interface SandboxCrossFilter {
+	canSelect: boolean;
+	/** The `cross_filter_columns` a click selects on; a mark must carry them or map back to its row. */
+	columns: string[];
+	selected: number[] | null;
+	dimOpacity: number;
+}
 
 /**
  * Echart-specific sandbox contract: the slice of the protocol that's about
@@ -31,7 +54,10 @@ export type { SandboxData, SandboxFormatSettings, SandboxMode, SandboxThemes };
  * cache-busts the runtime URL — a stale v2 bundle can't answer the v3 PNG
  * request and would otherwise silently fail PNG export.
  * `format-settings` was added without a bump: it is additive, and an exact-match
- * bump blanks custom charts in tabs opened before the deploy.
+ * bump blanks custom charts in tabs opened before the deploy. The cross-filter
+ * messages (`cross-filter` down, `cross-filter-select` / `cross-filter-clear` up)
+ * are additive the same way: a stale runtime ignores the state and never posts a
+ * click, so the chart still renders.
  */
 export const SANDBOX_PROTOCOL_VERSION = 3;
 
@@ -79,6 +105,7 @@ export interface InitMessage {
 	useCardColors: boolean;
 	formatSettings: SandboxFormatSettings;
 	printing: boolean;
+	crossFilter?: SandboxCrossFilter;
 }
 
 export interface DataMessage {
@@ -109,13 +136,20 @@ export interface FormatSettingsMessage {
 	formatSettings: SandboxFormatSettings;
 }
 
+export interface CrossFilterMessage {
+	type: 'cross-filter';
+	/** `null` when the chart stops taking part, so the runtime drops its highlight and clicks. */
+	crossFilter: SandboxCrossFilter | null;
+}
+
 export type ParentToSandboxMessage =
 	| InitMessage
 	| DataMessage
 	| CodeMessage
 	| ThemeMessage
 	| ResizeMessage
-	| FormatSettingsMessage;
+	| FormatSettingsMessage
+	| CrossFilterMessage;
 
 // ---- Sandbox → parent ----
 
@@ -130,7 +164,9 @@ export type SandboxToParentMessage =
 	| RenderedMessage
 	| HeightMessage
 	| SandboxErrorMessage
-	| LogMessage;
+	| LogMessage
+	| CrossFilterSelectMessage
+	| CrossFilterClearMessage;
 
 // ---- Envelope-bound aliases ----
 

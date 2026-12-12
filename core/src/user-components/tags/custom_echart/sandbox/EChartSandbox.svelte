@@ -12,7 +12,10 @@
 	import {
 		SANDBOX_MESSAGE_SOURCE,
 		SANDBOX_PROTOCOL_VERSION,
+		validateCrossFilterClearMessage,
+		validateCrossFilterSelectMessage,
 		type InitMessage,
+		type SandboxCrossFilter,
 		type SandboxErrorMessage,
 		type SandboxFormatSettings,
 		type SandboxThemes
@@ -26,6 +29,12 @@
 		renderer?: 'canvas' | 'svg';
 		height?: number;
 		class?: string;
+		/** Whether a click may select and which rows a peer selection highlights. */
+		crossFilter?: SandboxCrossFilter;
+		/** A clicked mark's row values (`multi` for Ctrl/Cmd/Shift-click). */
+		onCrossFilterSelect?: (values: Record<string, unknown>, multi: boolean) => void;
+		/** A click on blank chart space while a selection is shown. */
+		onCrossFilterClear?: () => void;
 		onError?: (message: string | undefined) => void;
 		onRendered?: () => void;
 		/**
@@ -44,6 +53,9 @@
 		renderer = 'canvas',
 		height,
 		class: className,
+		crossFilter,
+		onCrossFilterSelect,
+		onCrossFilterClear,
 		onError,
 		onRendered,
 		onLog
@@ -94,7 +106,8 @@
 		mode: activeMode,
 		useCardColors,
 		formatSettings: sandboxFormatSettings,
-		printing
+		printing,
+		crossFilter
 	});
 
 	let postToFrame = $state<((message: Record<string, unknown>) => void) | undefined>();
@@ -111,6 +124,7 @@
 		mode: 'light' | 'dark';
 		useCardColors: boolean;
 		formatSettings: SandboxFormatSettings;
+		crossFilter: SandboxCrossFilter | undefined;
 	} | null = null;
 
 	function onConnect(post: (message: Record<string, unknown>) => void): void {
@@ -122,7 +136,8 @@
 			themes,
 			mode: activeMode,
 			useCardColors,
-			formatSettings: sandboxFormatSettings
+			formatSettings: sandboxFormatSettings,
+			crossFilter
 		};
 	}
 
@@ -154,6 +169,10 @@
 			postToFrame({ type: 'format-settings', formatSettings: sandboxFormatSettings });
 			sent.formatSettings = sandboxFormatSettings;
 		}
+		if (crossFilter !== sent.crossFilter) {
+			postToFrame({ type: 'cross-filter', crossFilter: crossFilter ?? null });
+			sent.crossFilter = crossFilter;
+		}
 	});
 
 	// ECharts' visual error overlay flows through the consumer-specific 'error'
@@ -162,6 +181,11 @@
 	function handleEchartMessage(message: { type: string } & Record<string, unknown>): void {
 		if (message.type === 'error') {
 			onError?.((message as unknown as SandboxErrorMessage).message);
+		} else if (message.type === 'cross-filter-select') {
+			const validated = validateCrossFilterSelectMessage(message);
+			if (validated) onCrossFilterSelect?.(validated.values, validated.multi);
+		} else if (message.type === 'cross-filter-clear') {
+			if (validateCrossFilterClearMessage(message)) onCrossFilterClear?.();
 		}
 	}
 </script>

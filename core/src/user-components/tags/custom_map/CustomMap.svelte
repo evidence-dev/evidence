@@ -18,6 +18,8 @@
 	import { VariableProcessor } from '../../../filter-variables/VariableProcessor';
 	import { createResolvers } from '../../common/use-variable-processing';
 	import CustomMapSandbox from './sandbox/CustomMapSandbox.svelte';
+	import { createCrossFilterBinding } from '../../../cross-filter/cross-filter-binding.svelte';
+	import { SandboxCrossFilterHost } from '../../sandbox/cross-filter-host.svelte';
 	import type {
 		MapQueryResponse,
 		MapVariables,
@@ -25,9 +27,12 @@
 		MapFiltersSnapshot
 	} from './sandbox/sandbox-protocol';
 	import {
-		getSandboxRuntimeErrorsContext,
-		type ComponentErrorSource
+		ComponentErrorSource,
+		getSandboxRuntimeErrorsContext
 	} from '../../sandbox-runtime-errors-context.svelte';
+	import SandboxDiagnostics from '../../sandbox/SandboxDiagnostics.svelte';
+	import { logger } from '../../../shims/logger';
+	import { getRendererContext } from '../../Renderer/renderer-context';
 
 	// `code` is the tag body's JS source, injected by the schema transform.
 	type Props = UserComponentProps<typeof schema> & { code?: string };
@@ -42,6 +47,7 @@
 	const cardContext = getCardContext();
 	const printing = getPrintModeContext();
 	const sandboxRuntimeErrors = getSandboxRuntimeErrorsContext();
+	const rendererContext = getRendererContext();
 	const repeatFilters = getRepeatContext()?.filters;
 
 	// Resolves Evidence `{{ }}` interpolation (filter values, inline-query refs)
@@ -121,6 +127,28 @@
 		return out;
 	});
 
+	// The map's handle on the page cross-filter: its queries are consumers like any
+	// chart's, and `cross_filter_columns` names the fields `evidence.crossFilter.select` picks.
+	const crossFilterBinding = createCrossFilterBinding({
+		enabled: () => props.cross_filter,
+		data: () => undefined,
+		connection: () => connection,
+		columns: () => (props.cross_filter_columns ?? []).map((name) => ({ alias: name, sql: name })),
+		selectColumns: () => props.cross_filter_columns,
+		resultColumns: () => crossFilterHost.resultColumns
+	});
+	const crossFilterHost = new SandboxCrossFilterHost(crossFilterBinding, {
+		report: (message) => {
+			logger.warn(message);
+			errorSource?.report({ level: 'warn', source: 'script', message });
+		},
+		filtersItself: (name, filterId) => inlineQueries?.filterIdsOf(name).has(filterId) ?? false
+	});
+	$effect(() => crossFilterBinding.register());
+	const crossFilterState = $derived(crossFilterHost.state);
+	const onCrossFilterMessage = (message: { type: string } & Record<string, unknown>) =>
+		crossFilterHost.handleMessage(message);
+
 	// Filters this block created via evidence.filters.create — torn down on unmount.
 	const createdFilterIds = new Set<string>();
 
@@ -168,13 +196,17 @@
 	let disposed = false;
 	onDestroy(() => {
 		disposed = true;
+		crossFilterHost.dispose();
 		for (const id of createdFilterIds) {
 			if (pageFilters?.isExternal(id)) pageFilters.remove(id);
 		}
 		createdFilterIds.clear();
 	});
 
-	async function runQuery(name: string): Promise<MapQueryResponse> {
+	async function runQuery(
+		name: string,
+		options?: { crossFilter?: boolean }
+	): Promise<MapQueryResponse> {
 		if (!inlineQueries) throw new Error('No queries are available on this page.');
 		// A named query can register a tick after mount; poll briefly.
 		let subquery: string | undefined;
@@ -184,14 +216,26 @@
 			await new Promise((r) => setTimeout(r, 50));
 		}
 		if (!subquery) throw new Error(`Query "${name}" was not found on this page.`);
-		const result = await connection.query(`SELECT * FROM ${subquery}`);
+		// Other components' selections narrow the map's data as they would a chart's on `data=name`.
+		const predicate =
+			options?.crossFilter === false
+				? undefined
+				: await crossFilterHost.predicateFor(name, connection.dialect);
+		const result = await connection.query(
+			predicate ? `SELECT * FROM ${subquery} WHERE ${predicate}` : `SELECT * FROM ${subquery}`
+		);
 		if (result.error) throw new Error(result.error);
+		crossFilterHost.noteResultColumns(name, result.columns);
 		return { rows: result.rows as Record<string, unknown>[] };
 	}
 
+	// Without a page context (CLI, preview) the block keeps its own list, so the diagnostics strip still has something to show.
 	let errorSource = $state<ComponentErrorSource | undefined>();
 	$effect(() => {
-		if (!sandboxRuntimeErrors) return;
+		if (!sandboxRuntimeErrors) {
+			errorSource = new ComponentErrorSource(componentId, 'custom_map');
+			return;
+		}
 		errorSource = sandboxRuntimeErrors.register(componentId, 'custom_map');
 		return () => {
 			sandboxRuntimeErrors.unregister(componentId);
@@ -222,13 +266,16 @@
 			variables={evidenceVariables}
 			theme={themeSnapshot}
 			filters={filtersSnapshot}
+			crossFilter={crossFilterState}
 			{printing}
 			{height}
 			{runQuery}
 			{onFilterSet}
 			{onFilterCreate}
+			{onCrossFilterMessage}
 			onError={(message) => (sandboxError = message)}
 			onLog={(entry) => errorSource?.report(entry)}
 		/>
 	</div>
+	<SandboxDiagnostics source={errorSource} surface={rendererContext.context} />
 </div>

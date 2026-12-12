@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { createEvidenceSdk } from './evidence-sdk';
 import type { SandboxHost } from '../../../sandbox/runtime-bootstrap';
 import type { HtmlInitMessage } from './html-protocol';
+import { INACTIVE_CROSS_FILTER_STATE } from '../../../sandbox/cross-filter-protocol';
 
 function makeHost(overrides: { post?: SandboxHost['post']; request?: unknown } = {}): SandboxHost {
 	return {
@@ -28,6 +29,7 @@ const baseInit = (over: Partial<HtmlInitMessage> = {}): HtmlInitMessage => ({
 	filters: { region: 'EU' },
 	printing: false,
 	mode: 'autosize',
+	crossFilter: INACTIVE_CROSS_FILTER_STATE,
 	...over
 });
 

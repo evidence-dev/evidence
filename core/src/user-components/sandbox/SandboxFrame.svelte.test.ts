@@ -281,4 +281,31 @@ describe('SandboxFrame rendering', () => {
 		flushSync();
 		expect(connects).toHaveLength(2);
 	});
+
+	it('re-dispatches a forwarded Escape as a keydown on the iframe so page handlers see it', async () => {
+		// Keystrokes inside an opaque-origin iframe never reach the parent document;
+		// the runtime posts `escape` and the frame replays it where the page's
+		// "Escape clears the cross-filter" listener can catch it.
+		const iframe = mountFrame({ source: 'evidence-test-sandbox', version: 1 });
+		const postMessage = vi.fn();
+		const contentWindow = { postMessage } as unknown as Window;
+		Object.defineProperty(iframe, 'contentWindow', { value: contentWindow, configurable: true });
+		const ready = { source: 'evidence-test-sandbox', v: 1, instanceId: 'inst-1', type: 'ready' };
+		window.dispatchEvent(new MessageEvent('message', { data: ready, source: contentWindow }));
+		flushSync();
+
+		const [, , transfer] = postMessage.mock.calls[0] as [unknown, string, MessagePort[]];
+		const sandboxPort = transfer[0];
+		const keys: string[] = [];
+		window.addEventListener('keydown', (e) => keys.push(`${e.key}:${e.cancelable}`));
+
+		sandboxPort.postMessage({ ...ready, type: 'escape' });
+		// A MessagePort delivers on its own task; wait for it rather than for one timer tick.
+		for (let i = 0; i < 50 && keys.length === 0; i++) {
+			await new Promise((r) => setTimeout(r, 5));
+		}
+
+		// Cancelable: a dialog around the block can preventDefault() so the page's clear-on-Escape stands down.
+		expect(keys).toEqual(['Escape:true']);
+	});
 });

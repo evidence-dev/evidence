@@ -2,11 +2,16 @@ import Markdoc, { type Config, type Node } from '@markdoc/markdoc';
 import type { UserComponentSchema } from '../../types';
 import {
 	and,
+	crossFilterColumnsRequireCrossFilter,
 	validateInfoRequiresTitle,
 	validateEmptyAttributes,
 	type Validator
 } from '../../validators';
 import { WIDTH_ATTRIBUTE } from '../../common/width-attribute';
+import {
+	CROSS_FILTER_ATTRIBUTE,
+	CROSS_FILTER_SOURCE_COLUMNS_ATTRIBUTE
+} from '../../../cross-filter/cross-filter-attribute';
 import { HEIGHT_ATTRIBUTE } from '../../common/height-attribute';
 import { interpolateFrontmatterVariables } from '../../../filter-variables/VariableProcessor';
 import { extractMapSource } from './extract-map-source';
@@ -84,6 +89,8 @@ const attributes = {
 		description:
 			'Page values to expose to the map as `evidence.variables` — e.g. `variables={ region=$region label="static" }` (Markdoc object syntax: whitespace-separated `key=value`, no commas). Changing a value fires `evidence.onVariablesChange(cb)` / `evidence.subscribe(cb)`.'
 	},
+	...CROSS_FILTER_ATTRIBUTE,
+	...CROSS_FILTER_SOURCE_COLUMNS_ATTRIBUTE,
 	...WIDTH_ATTRIBUTE,
 	...HEIGHT_ATTRIBUTE
 } as const satisfies UserComponentSchema['attributes'];
@@ -95,7 +102,12 @@ export const schema = {
 	// walking it.
 	bodyLanguage: 'javascript',
 	selfClosing: false,
-	validate: and(validateNonEmptyBody, validateInfoRequiresTitle, validateEmptyAttributes()),
+	validate: and(
+		validateNonEmptyBody,
+		validateInfoRequiresTitle,
+		crossFilterColumnsRequireCrossFilter,
+		validateEmptyAttributes()
+	),
 	description:
 		'Write a map in JavaScript with Mapbox GL or MapLibre GL, using your page data. Use it when the built-in map component does not cover what you need.',
 	keywords: ['map', 'mapbox', 'maplibre', 'custom map', 'geospatial', 'gl'],
@@ -119,7 +131,7 @@ From there you write the same code you would anywhere else with Mapbox GL or Map
 		},
 		{
 			title: 'Globals available to your code',
-			content: `The tag body runs as JavaScript inside an isolated iframe with these globals already in scope:
+			content: `The tag body runs as JavaScript inside an isolated iframe with these globals already in scope (in the editor, typing \`evidence.\` in the body lists its members with their signatures):
 
 | Global | What it is |
 | --- | --- |
@@ -132,6 +144,7 @@ From there you write the same code you would anywhere else with Mapbox GL or Map
 | \`evidence.variables\` | Values passed via \`variables={…}\`. Always current; \`onVariablesChange\` fires on change. |
 | \`evidence.onVariablesChange(cb)\` | Fires when any \`variables\` value changes. Returns an unsubscribe fn. |
 | \`evidence.filters\` | \`get()\`, \`set(id, value)\`, \`create(id, value, { column })\`, \`subscribe(cb)\` — read and write page filters. |
+| \`evidence.crossFilter\` | \`isSelected(values)\`, \`isDimmed(values)\`, \`anySelection\`, \`select(values, { multi })\`, \`selectRange(column, from, to)\`, \`clear()\`, \`subscribe(cb)\` — take part in page cross-filtering (set \`cross_filter_columns\` to say which fields a click selects). |
 | \`evidence.subscribe(cb)\` | Fires on any state change (variables, filters, or theme). Returns unsubscribe. |
 | \`evidence.theme\` | \`{ mode, palette }\` — resolved light/dark mode and categorical palette. |
 | \`evidence.onThemeChange(cb)\` | Fires on theme/mode change — swap the basemap style here for dark mode. |
@@ -195,6 +208,8 @@ const label = evidence.variables.region; // e.g. show the selected region in a b
 evidence.onVariablesChange((v) => { /* re-label */ });
 {% /custom_map %}
 \`\`\`
+
+**Cross-filtering.** When [cross-filtering](/features/cross-filtering) is on, \`evidence.query()\` already applies other components' selections and \`evidence.subscribe\` fires when they change. To select from the map, set \`cross_filter_columns=["state"]\` on the tag and call \`evidence.crossFilter.select(feature.properties)\` from a click handler (\`{ multi: true }\` to add to the selection); use \`evidence.crossFilter.isSelected(feature.properties)\` and \`isDimmed(feature.properties)\` in a paint expression or feature state to highlight selected features and fade the rest (\`anySelection\` says whether anything is selected on the page, including selections that already narrow the map's queries). The rule for every cross-filter component: a selection on other columns filters the rows your queries return; a selection on your own \`cross_filter_columns\` highlights your features instead. Pass \`{ crossFilter: false }\` to \`evidence.query\` for a context layer that should stay whole.
 
 **3. Write a filter back from the map (lasso/click → filter other components or a server re-query).** Use \`evidence.filters\` and reference the filter in your query's SQL — the large-dataset pattern where you can't ship every row to the browser. A viewport-driven re-query on pan/zoom:
 

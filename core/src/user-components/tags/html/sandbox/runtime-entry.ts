@@ -272,7 +272,8 @@ async function applyInit(init: HtmlInitMessage): Promise<void> {
 		sdk?.applyState({
 			variables: init.variables,
 			theme: init.theme,
-			filters: init.filters
+			filters: init.filters,
+			crossFilter: init.crossFilter
 		});
 		applyBodyBackground(init.theme.background);
 		applyThemeColors(init.theme);
@@ -339,7 +340,8 @@ bootSandbox<HtmlInitMessage>({
 			sdk?.applyState({
 				variables: typed.variables,
 				theme: typed.theme,
-				filters: typed.filters
+				filters: typed.filters,
+				crossFilter: typed.crossFilter
 			});
 			applyBodyBackground(typed.theme.background);
 			applyThemeColors(typed.theme);

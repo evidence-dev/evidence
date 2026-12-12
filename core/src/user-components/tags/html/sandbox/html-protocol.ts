@@ -12,6 +12,14 @@
  * one block consume many named queries without exploding the iframe count.
  */
 import type { SandboxMode } from '../../../sandbox/protocol-base';
+import type { SandboxCrossFilterState } from '../../../sandbox/cross-filter-protocol';
+
+export type {
+	CrossFilterClearMessage as HtmlCrossFilterClearMessage,
+	CrossFilterRangeMessage as HtmlCrossFilterRangeMessage,
+	CrossFilterSelectMessage as HtmlCrossFilterSelectMessage,
+	SandboxCrossFilterState as HtmlCrossFilterState
+} from '../../../sandbox/cross-filter-protocol';
 
 /** Discriminator so a sibling echart sandbox's messages don't cross wires. */
 export const HTML_SANDBOX_MESSAGE_SOURCE = 'evidence-html-sandbox';
@@ -23,7 +31,7 @@ export const HTML_SANDBOX_MESSAGE_SOURCE = 'evidence-html-sandbox';
  * until they agree — surfaces a stale cached runtime bundle instead of
  * silently misbehaving.
  */
-export const HTML_SANDBOX_PROTOCOL_VERSION = 11;
+export const HTML_SANDBOX_PROTOCOL_VERSION = 12;
 
 /**
  * Safe target for `evidence.navigate`: an INTERNAL, absolute app path only.
@@ -139,6 +147,8 @@ export interface HtmlInitMessage {
 	printing: boolean;
 	/** Dimension mode — controls body sizing CSS. See `HtmlMode`. */
 	mode: HtmlMode;
+	/** The block's view of the page cross-filter, for `evidence.crossFilter`. */
+	crossFilter: SandboxCrossFilterState;
 }
 
 /**
@@ -155,6 +165,7 @@ export interface HtmlStateChangeMessage {
 	theme: HtmlThemeSnapshot;
 	filters: HtmlFiltersSnapshot;
 	mode: HtmlMode;
+	crossFilter: SandboxCrossFilterState;
 }
 
 /**
@@ -175,6 +186,8 @@ export const HTML_QUERY_REQUEST = 'query';
 
 export interface HtmlQueryRequest {
 	name: string;
+	/** `false` returns the query unfiltered by the page's cross-filter selections (default: filtered). */
+	crossFilter?: boolean;
 }
 
 /** Reply shape for a `query` request. `evidence.query` returns `rows`. */

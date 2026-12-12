@@ -28,9 +28,9 @@ describe('custom_map sandbox-protocol', () => {
 		expect(isSandboxEnvelope('evidence-custom-map-sandbox')).toBe(false);
 	});
 
-	it('has a unique source, is at version 3, and shares the query RPC kind', () => {
+	it('has a unique source, is at version 4, and shares the query RPC kind', () => {
 		expect(SANDBOX_MESSAGE_SOURCE).toBe('evidence-custom-map-sandbox');
-		expect(SANDBOX_PROTOCOL_VERSION).toBe(3);
+		expect(SANDBOX_PROTOCOL_VERSION).toBe(4);
 		expect(MAP_QUERY_REQUEST).toBe('query');
 	});
 });

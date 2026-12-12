@@ -1,5 +1,5 @@
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
-import { interpolateQueryStrings } from '../../interpolate-query-strings';
+import { extractFilterIds, interpolateQueryStrings } from '../../interpolate-query-strings';
 import { applyTranslationSqlEscapes } from '../../translations/translation-value';
 import type { Filters } from '../../Filters.svelte';
 import { getContext, setContext } from 'svelte';
@@ -453,6 +453,26 @@ export class InlineQueries {
 
 		// No-filter path still resolves `.sql` sentinels — never let one reach the warehouse.
 		return `(${applyTranslationSqlEscapes(query, dialect)}) ${alias}`;
+	}
+
+	/**
+	 * Filter ids the named query reads, directly or through the inline queries it references:
+	 * the interpolator's own tokenization, so comments and `.sql` files count as they do at run time.
+	 */
+	filterIdsOf(name: string, visited: Set<string> = new Set()): ReadonlySet<string> {
+		const cleanName = name.trim();
+		const ids = new Set<string>();
+		const raw = this.getRaw(cleanName);
+		if (raw === undefined || visited.has(cleanName)) return ids;
+		visited.add(cleanName);
+		for (const id of extractFilterIds(raw)) {
+			ids.add(id);
+			// Interpolation inlines a referenced inline query, so its filters apply here too; `.sql` files are inlined uninterpolated.
+			if (!this.isSqlFile(id) && this.getRaw(id) !== undefined) {
+				for (const nested of this.filterIdsOf(id, visited)) ids.add(nested);
+			}
+		}
+		return ids;
 	}
 
 	getRaw(name: string): string | undefined {

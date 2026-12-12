@@ -266,6 +266,11 @@ export class CrossFilterBinding implements InlineFilterPredicate {
 		return this.filter.predicateSqlFor(this.#consumer(columns), dialect);
 	}
 
+	/** Whether some component on the page could filter by a selection on `name`. */
+	canResolve(name: string): boolean {
+		return this.filter?.canResolveColumn(name) ?? true;
+	}
+
 	/** Filters a query on another `data` exactly as this component is filtered — a chart's dynamic references. */
 	consumerOn(data: () => string | undefined): CrossFilterBinding {
 		const consumer = new CrossFilterBinding({ ...this.deps, data });

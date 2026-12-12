@@ -14,9 +14,14 @@
 		type MapVariables,
 		type MapThemeSnapshot,
 		type MapFiltersSnapshot,
+		type MapQueryRequest,
 		type MapQueryResponse,
 		type SandboxErrorMessage
 	} from './sandbox-protocol';
+	import {
+		INACTIVE_CROSS_FILTER_STATE,
+		type SandboxCrossFilterState
+	} from '../../../sandbox/cross-filter-protocol';
 
 	type Props = {
 		userCode: string;
@@ -25,15 +30,19 @@
 		variables: MapVariables;
 		theme: MapThemeSnapshot;
 		filters: MapFiltersSnapshot;
+		/** The block's view of the page cross-filter (`evidence.crossFilter`). */
+		crossFilter?: SandboxCrossFilterState;
 		printing?: boolean;
 		height?: number;
 		class?: string;
 		/** Resolve a named page query to rows (parent owns QueryService access). */
-		runQuery: (name: string) => Promise<MapQueryResponse>;
+		runQuery: (name: string, options?: { crossFilter?: boolean }) => Promise<MapQueryResponse>;
 		/** `evidence.filters.set(id, value)` — cross-filter the page. */
 		onFilterSet?: (id: string, value: unknown) => void;
 		/** `evidence.filters.create(id, value, { column })` — declare a new page filter. */
 		onFilterCreate?: (id: string, value: unknown, column?: string) => void;
+		/** `evidence.crossFilter.*` messages; returns whether the message was one. */
+		onCrossFilterMessage?: (message: { type: string } & Record<string, unknown>) => boolean;
 		onError?: (message: string | undefined) => void;
 		onRendered?: () => void;
 		onLog?: (entry: SandboxLogEntry) => void;
@@ -46,12 +55,14 @@
 		variables,
 		theme,
 		filters,
+		crossFilter = INACTIVE_CROSS_FILTER_STATE,
 		printing = false,
 		height,
 		class: className,
 		runQuery,
 		onFilterSet,
 		onFilterCreate,
+		onCrossFilterMessage,
 		onError,
 		onRendered,
 		onLog
@@ -76,6 +87,7 @@
 		variables,
 		theme,
 		filters,
+		crossFilter,
 		printing
 	});
 
@@ -83,9 +95,10 @@
 	// named queries. No ad-hoc SQL — `name` can only reach declared queries.
 	const requestHandlers = {
 		[MAP_QUERY_REQUEST]: async (payload: unknown) => {
-			const name = (payload as { name?: unknown })?.name;
+			const request = payload as Partial<MapQueryRequest> | undefined;
+			const name = request?.name;
 			if (typeof name !== 'string') throw new Error('query request missing a name');
-			return runQuery(name);
+			return runQuery(name, request?.crossFilter === false ? { crossFilter: false } : undefined);
 		}
 	};
 
@@ -97,11 +110,12 @@
 		variables: MapVariables;
 		theme: MapThemeSnapshot;
 		filters: MapFiltersSnapshot;
+		crossFilter: SandboxCrossFilterState;
 	} | null = null;
 
 	function onConnect(post: (message: Record<string, unknown>) => void): void {
 		postToFrame = post;
-		sent = { userCode, variables, theme, filters };
+		sent = { userCode, variables, theme, filters, crossFilter };
 	}
 
 	$effect(() => {
@@ -111,17 +125,25 @@
 			postToFrame({ type: 'code', userCode });
 			sent.userCode = userCode;
 		}
-		if (variables !== sent.variables || theme !== sent.theme || filters !== sent.filters) {
-			postToFrame({ type: 'state-change', variables, theme, filters });
+		if (
+			variables !== sent.variables ||
+			theme !== sent.theme ||
+			filters !== sent.filters ||
+			crossFilter !== sent.crossFilter
+		) {
+			postToFrame({ type: 'state-change', variables, theme, filters, crossFilter });
 			sent.variables = variables;
 			sent.theme = theme;
 			sent.filters = filters;
+			sent.crossFilter = crossFilter;
 		}
 	});
 
 	function handleMapMessage(message: { type: string } & Record<string, unknown>): void {
 		if (message.type === 'error') {
 			onError?.((message as unknown as SandboxErrorMessage).message);
+		} else if (message.type.startsWith('cross-filter-')) {
+			onCrossFilterMessage?.(message);
 		} else if (message.type === 'filter-set') {
 			const validated = validateFilterSetMessage(message);
 			if (validated) onFilterSet?.(validated.id, validated.value);

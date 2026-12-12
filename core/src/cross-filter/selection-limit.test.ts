@@ -4,11 +4,14 @@ import { toast } from 'svelte-sonner';
 import { CrossFilter } from './CrossFilter.svelte';
 import {
 	capSelections,
+	MAX_CROSS_FILTER_NAME_LENGTH,
+	MAX_CROSS_FILTER_URL_LENGTH,
 	MAX_CROSS_FILTER_VALUES,
 	selectionValueCount,
 	type CrossFilterSelection
 } from './cross-filter-values';
 import { ClickHouseDialect } from '../sql-dialect';
+import { logger } from '../shims/logger';
 
 vi.mock('svelte-sonner', () => ({ toast: { info: vi.fn() } }));
 
@@ -98,6 +101,23 @@ describe('capSelections', () => {
 		]);
 	});
 
+	it('fits long values to the link size in one pass, with the sizes it measured matching the result', () => {
+		const long = Array.from({ length: 1000 }, (_, i) => [`${i}:${'y'.repeat(4000)}`]);
+		const range: CrossFilterSelection = { columns: [{ name: 'x' }], range: { from: 1, to: 2 } };
+		const started = performance.now();
+		const { selections, truncated } = capSelections([{ columns: region, tuples: long }, range]);
+		expect(performance.now() - started).toBeLessThan(200);
+		expect(truncated).toBe(true);
+		const json = JSON.stringify(selections);
+		expect(json.length).toBeLessThanOrEqual(MAX_CROSS_FILTER_URL_LENGTH);
+		// Exactly as many tuples as fit: one more would cross the bound.
+		const kept = selections[0] && 'tuples' in selections[0] ? selections[0].tuples.length : 0;
+		expect(kept).toBeGreaterThan(10);
+		expect(
+			JSON.stringify([{ columns: region, tuples: long.slice(0, kept + 1) }]).length
+		).toBeGreaterThan(MAX_CROSS_FILTER_URL_LENGTH);
+	});
+
 	it('leaves selections within the limit untouched', () => {
 		const input: CrossFilterSelection[] = [{ columns: region, tuples: regions(1000) }];
 		const { selections, truncated } = capSelections(input);
@@ -123,6 +143,55 @@ describe('CrossFilter selection limit', () => {
 		expect(toast.info).toHaveBeenCalledWith('Selections are limited to 1,000 values', {
 			id: 'cross-filter-selection-limit'
 		});
+	});
+
+	it('refuses an oversized or malformed deep link before parsing it, and says why', () => {
+		const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+		const deepLink = (selections: unknown) =>
+			`https://x.test/page?cross_filter=${encodeURIComponent(JSON.stringify(selections))}`;
+
+		const huge = `[${'1,'.repeat(MAX_CROSS_FILTER_URL_LENGTH)}1]`;
+		expect(makeFilter(`https://x.test/page?cross_filter=${huge}`).filter.selections).toEqual([]);
+		expect(warn.mock.calls.at(-1)?.[0]).toContain('65,536');
+
+		const longName = 'c'.repeat(MAX_CROSS_FILTER_NAME_LENGTH + 1);
+		expect(
+			makeFilter(deepLink([{ columns: [{ name: longName }], tuples: [['a']] }])).filter.selections
+		).toEqual([]);
+		expect(warn.mock.calls.at(-1)?.[0]).toContain('at 0.columns.0.name');
+
+		expect(makeFilter('https://x.test/page?cross_filter=[{').filter.selections).toEqual([]);
+		expect(warn.mock.calls.at(-1)?.[0]).toMatch(/^Ignoring \?cross_filter=: /);
+		warn.mockRestore();
+	});
+
+	it('never writes a link it cannot read back: long values are cut to the link size, and a wide tuple reloads', async () => {
+		const { filter, writes } = makeFilter();
+		// 1,000 values of 100 characters are within the value cap but past the link size.
+		const long = Array.from({ length: 1000 }, (_, i) => [
+			`${String(i).padStart(4, '0')}${'x'.repeat(96)}`
+		]);
+		filter.setSelection(undefined, region, long);
+		const raw = writes.at(-1)?.searchParams.get('cross_filter') ?? '';
+		expect(raw.length).toBeLessThanOrEqual(MAX_CROSS_FILTER_URL_LENGTH);
+		const written = JSON.parse(raw) as CrossFilterSelection[];
+		expect(written[0] && 'tuples' in written[0] ? written[0].tuples.length : 0).toBeGreaterThan(
+			500
+		);
+		// What was written is what a reload restores.
+		const reloaded = makeFilter(writes.at(-1)?.toString());
+		expect(reloaded.filter.selections).toEqual(written);
+		vi.runAllTimers();
+		await vi.dynamicImportSettled();
+		expect(toast.info).toHaveBeenCalled();
+
+		// A `select *` table with many columns selects one tuple as wide as the table.
+		const wide = Array.from({ length: 60 }, (_, i) => ({ name: `c${i}`, raw: true }));
+		const page = makeFilter();
+		page.filter.setSelection(undefined, wide, [wide.map((_, i) => `v${i}`)]);
+		const again = makeFilter(page.writes.at(-1)?.toString());
+		expect(again.filter.selections).toHaveLength(1);
+		expect(again.filter.selections[0].columns).toHaveLength(60);
 	});
 
 	it('does not notify for a deep link within the limit', async () => {

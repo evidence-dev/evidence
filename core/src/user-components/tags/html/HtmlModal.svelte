@@ -19,6 +19,7 @@
 	 */
 	import * as Dialog from '../../../shadcn/components/ui/dialog/index.js';
 	import HtmlSandbox from './sandbox/HtmlSandbox.svelte';
+	import type { SandboxCrossFilterState } from '../../sandbox/cross-filter-protocol';
 	import { Viewport } from '../../../preview-viewport.context.svelte';
 	import { cn } from '../../../shadcn/utils';
 	import type {
@@ -41,11 +42,13 @@
 		variables: HtmlVariables;
 		theme: HtmlThemeSnapshot;
 		filters: HtmlFiltersSnapshot;
+		crossFilter?: SandboxCrossFilterState;
 		printing?: boolean;
-		runQuery: (name: string) => Promise<HtmlQueryResponse>;
+		runQuery: (name: string, options?: { crossFilter?: boolean }) => Promise<HtmlQueryResponse>;
 		listPages?: () => Promise<HtmlPageEntry[]>;
 		onFilterSet?: (id: string, value: unknown) => void;
 		onFilterCreate?: (id: string, value: unknown, column?: string) => void;
+		onCrossFilterMessage?: (message: { type: string } & Record<string, unknown>) => boolean;
 		onNavigate?: (path: string) => void;
 		/** Links out of the modal — same allowed hosts as the block that opened it. */
 		onOpenUrl?: (url: string) => void;
@@ -58,11 +61,13 @@
 		variables,
 		theme,
 		filters,
+		crossFilter,
 		printing = false,
 		runQuery,
 		listPages,
 		onFilterSet,
 		onFilterCreate,
+		onCrossFilterMessage,
 		onNavigate,
 		onOpenUrl,
 		onLog
@@ -112,11 +117,13 @@
 					{variables}
 					{theme}
 					{filters}
+					{crossFilter}
 					{printing}
 					{runQuery}
 					{listPages}
 					{onFilterSet}
 					{onFilterCreate}
+					{onCrossFilterMessage}
 					{onNavigate}
 					{onOpenUrl}
 					{onLog}

@@ -1,7 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { assertParses } from '../../../test-utils/ch-parse';
 import { buildCustomEchartSQL, type CustomEchartSQLAttrs } from './build-custom-echart-sql';
-import { buildCustomEchartOptions } from './build-custom-echart-options';
+import {
+	buildCustomEchartOptions,
+	CROSS_FILTER_SELECTED_DIMENSION,
+	crossFilterHighlightGap
+} from './build-custom-echart-options';
 import { parseCustomEchartConfig } from './parse-custom-echart-config';
 import {
 	SnowflakeDialect,
@@ -302,6 +306,115 @@ describe('buildCustomEchartOptions', () => {
 				hostTooltipExtraCssText: ''
 			});
 			expect(options.tooltip).toEqual(tooltips);
+		});
+	});
+
+	describe('cross-filter highlight', () => {
+		const highlight = { selected: new Set([1]), dimOpacity: 0.25 };
+
+		it('flags selected rows in a synthetic dimension and dims the rest via a hidden visualMap', () => {
+			const options = buildCustomEchartOptions(
+				{ series: [{ type: 'bar', encode: { x: 'date', y: 'sales' } }] },
+				rows,
+				columns,
+				{ crossFilterHighlight: highlight }
+			);
+
+			expect(options.dataset).toEqual([
+				{
+					dimensions: [...columns, CROSS_FILTER_SELECTED_DIMENSION],
+					source: [
+						{ ...rows[0], [CROSS_FILTER_SELECTED_DIMENSION]: 0 },
+						{ ...rows[1], [CROSS_FILTER_SELECTED_DIMENSION]: 1 }
+					]
+				}
+			]);
+			expect(options.visualMap).toEqual([
+				{
+					type: 'piecewise',
+					show: false,
+					dimension: CROSS_FILTER_SELECTED_DIMENSION,
+					pieces: [{ value: 1 }],
+					inRange: { colorAlpha: 1 },
+					outOfRange: { colorAlpha: 0.25 },
+					seriesIndex: [0]
+				}
+			]);
+		});
+
+		it('keeps the author visualMap and skips series that bring their own data', () => {
+			const authored = { type: 'continuous', dimension: 'sales', min: 0, max: 20 };
+			const options = buildCustomEchartOptions(
+				{
+					visualMap: authored,
+					series: [
+						{ type: 'bar', encode: { x: 'date', y: 'sales' } },
+						{ type: 'line', data: [1, 2] }
+					]
+				},
+				rows,
+				columns,
+				{ crossFilterHighlight: highlight }
+			);
+			const visualMap = options.visualMap as Record<string, unknown>[];
+			expect(visualMap[0]).toEqual(authored);
+			expect(visualMap[1]).toMatchObject({ seriesIndex: [0] });
+		});
+
+		it('leaves the options untouched while nothing is selected', () => {
+			const config = { series: [{ type: 'bar' }] };
+			expect(buildCustomEchartOptions(config, rows, columns, {})).toEqual(
+				buildCustomEchartOptions(config, rows, columns)
+			);
+			expect(
+				buildCustomEchartOptions(config, rows, columns, { crossFilterHighlight: undefined })
+					.visualMap
+			).toBeUndefined();
+		});
+
+		it('names the gap when every series brings its own data, and only then', () => {
+			expect(
+				crossFilterHighlightGap({
+					series: [
+						{ type: 'bar', data: [1, 2] },
+						{ type: 'line', data: [3, 4] }
+					]
+				})
+			).toContain('every series has its own `data`');
+			expect(crossFilterHighlightGap({ series: { type: 'pie', data: [{ value: 1 }] } })).toContain(
+				'cross_filter_columns is set'
+			);
+			expect(
+				crossFilterHighlightGap({
+					series: [
+						{ type: 'bar', encode: { x: 'date', y: 'sales' } },
+						{ type: 'line', data: [1] }
+					]
+				})
+			).toBeUndefined();
+			expect(crossFilterHighlightGap({})).toBeUndefined();
+		});
+
+		it('leaves a query column named like the selected flag alone and says why nothing fades', () => {
+			const rows = [{ x: 'a', [CROSS_FILTER_SELECTED_DIMENSION]: 'mine' }];
+			const columns = ['x', CROSS_FILTER_SELECTED_DIMENSION];
+			const config = { series: [{ type: 'bar', encode: { x: 'x', y: 'x' } }] };
+			const built = buildCustomEchartOptions(config, rows, columns, {
+				crossFilterHighlight: { selected: new Set([0]), dimOpacity: 0.3 }
+			}) as { dataset: Array<{ source: unknown[]; dimensions: string[] }>; visualMap?: unknown };
+			expect(built.dataset[0].source).toEqual(rows);
+			expect(built.dataset[0].dimensions).toEqual(columns);
+			expect(built.visualMap).toBeUndefined();
+			expect(crossFilterHighlightGap(config, columns)).toContain(
+				'is already a column of this chart'
+			);
+			expect(
+				crossFilterHighlightGap(
+					{ ...config, dataset: { dimensions: ['x', { name: CROSS_FILTER_SELECTED_DIMENSION }] } },
+					['x']
+				)
+			).toContain('is already a column of this chart');
+			expect(crossFilterHighlightGap(config, ['x'])).toBeUndefined();
 		});
 	});
 });

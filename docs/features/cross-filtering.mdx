@@ -114,8 +114,9 @@ Any component that queries data can be filtered. These can also be clicked to ma
 | `table`                                                                                 | the table's dimension columns (or, for a plain table, every column that can be matched exactly) — see `cross_filter_columns` |
 | `area_layer` (map)                                                                      | `area_id`                                                                                      |
 | `point_layer` (map)                                                                     | `point_title`                                                                                  |
+| `custom_echart`, `html`, `custom_map`                                                   | the columns named in `cross_filter_columns` — see [Custom components](#custom-components)      |
 
-Consume-only components — `big_value`, `value`, `delta`, `sparkline`, `progress_bars`, `heat_grid`, `histogram`, `dimension_grid`, `radar_chart`, `polar_chart`, `sankey_chart`, `chord_chart`, `candlestick`, `waterfall_chart`, `custom_echart` and the map `heatmap_layer` — filter on other components' selections but have no marks of their own to click. A chart's dynamic `reference_line`, `reference_point` and `reference_area` (those with their own `data`) are filtered the same way as the chart, so an average line follows the selection.
+Consume-only components — `big_value`, `value`, `delta`, `sparkline`, `progress_bars`, `heat_grid`, `histogram`, `dimension_grid`, `radar_chart`, `polar_chart`, `sankey_chart`, `chord_chart`, `candlestick`, `waterfall_chart` and the map `heatmap_layer` — filter on other components' selections but have no marks of their own to click. A chart's dynamic `reference_line`, `reference_point` and `reference_area` (those with their own `data`) are filtered the same way as the chart, so an average line follows the selection.
 
 `download` is consume-only too: when it participates, the file it exports applies the current selections. If a selection is still resolving when you click, the export waits for it rather than exporting unfiltered rows. A table's built-in download button exports the rows the table is showing, so it reflects the selection as well.
 
@@ -123,7 +124,74 @@ Consume-only components — `big_value`, `value`, `delta`, `sparkline`, `progres
 
 Components take part through the page setting or their `cross_filter` attribute, not through `filters`. Listing `cross_filter` (or `cross_filter:<group>`) in a component's `filters` has no effect, and the editor warns about it.
 
-Scripted blocks (`html`, `custom_map`) don't take part yet: `evidence.query()` returns the named query's rows unfiltered, and `cross_filter` is not an attribute on them. Their scripts can observe the current selections through `evidence.filters` (the filter id is `cross_filter`, or `cross_filter:<group>`), and those ids are reserved — `evidence.filters.create` refuses them.
+### Custom components
+
+One rule covers every cross-filter component, custom ones included: **a selection on other columns filters the rows a component's queries return; a selection on the component's own columns highlights its marks instead.** For a built-in chart, "its own columns" are the ones it plots. For `custom_echart`, `html` and `custom_map`, whose marks your code draws, Evidence can't tell which fields a mark stands for — so `cross_filter_columns` names them, and a custom component only **makes** selections once it does:
+
+```markdown
+{% custom_echart data="sales_by_state" cross_filter_columns=["state"] %}
+{ "series": [{ "type": "bar", "encode": { "x": "state", "y": "sales" } }] }
+{% /custom_echart %}
+```
+
+For `custom_echart` that is all it takes. Clicking a mark selects the row behind it (Ctrl/Cmd/Shift-click adds to the selection, a click on blank chart space clears it), and when a selection is on fields the chart shows, the unselected marks fade. Marks drawn from the query dataset — `encode` on the injected dataset — map back to their rows directly and can fade; a series that supplies its own `data` array maps a click to the query row at the same index, which only lines up when the series is row-aligned, and cannot fade, since the selected flag travels with the dataset. When every series brings its own `data`, or the query already has a column named `__evidence_selected` (the name the flag travels under), the chart says so under itself on the authoring surfaces.
+
+For `html` and `custom_map`, your script decides what a click means through `evidence.crossFilter`:
+
+```js
+const rows = await evidence.query("sales_by_state"); // already filtered by other components' selections
+
+svg.selectAll("rect")
+  .data(rows)
+  .attr("opacity", (d) => (evidence.crossFilter.isDimmed(d) ? 0.3 : 1))
+  .on("click", (event, d) => evidence.crossFilter.select(d, { multi: event.shiftKey }));
+
+evidence.subscribe(render); // re-runs when a selection changes, as for a filter or variable
+```
+
+`select(values)` keys the selection by the block's `cross_filter_columns` and ignores every other key, so handing it a whole row or a map feature's properties is fine. `isSelected(values)` and `isDimmed(values)` are synchronous and answer against the selections the block highlights — the ones on fields it shows — so they can sit inside a render loop: a mark is dimmed when such a selection exists and the mark is outside it. `anySelection` says whether anything is selected on the page, including selections that already narrow the block's queries, for a caption or a reset button. `selectRange(column, from, to)` selects a span the way a brush does, `clear()` clears the block's selection, and `evidence.query(name, { crossFilter: false })` fetches a query without the selection applied, for a context layer that should stay whole. A block without `cross_filter_columns` can still be filtered and can still read the selection; a call to `select` on it throws with a hint, and the warning also shows in the editor. A call to `select` on a column that no query on the page returns is refused with the same kind of hint, since a selection on it would filter nothing. Select once per gesture: more than 32 calls within 100 ms (a brush that selects on every pointer move) are coalesced to the latest, with a note.
+
+These notes appear under the block in the editor, in the working preview and on the CLI dev server, and in the browser console; a published page shows none of them.
+
+#### Aggregate in the block, from a row-level query
+
+A selection is applied to a query as a `WHERE` on the selected column, so a query that has already grouped that column away — `select channel, sum(revenue) from orders group by channel` — can't be narrowed by a `state` selection: its rows stay whole while the rest of the page narrows, and the block says so under itself on the authoring surfaces (`Selection on "state" does not reach query "by_channel"`). A query that applies the selection itself with `{{cross_filter}}`, directly or through a query it references, gets no note. The idiom for a custom block is to query the row-level data and aggregate in the script: every selection on the page then reaches it, and its own clicks select on the raw column.
+
+````markdown
+```sql orders
+select order_id, state_code, channel, revenue from orders
+```
+
+{% html cross_filter_columns=["state_code"] height=440 %}
+<div class="grid" id="grid"></div>
+<script>
+  async function render() {
+    const orders = await evidence.query("orders"); // row-level, narrowed by other components' selections
+    const byState = new Map();
+    for (const o of orders) {
+      const s = byState.get(o.state_code) ?? { state_code: o.state_code, revenue: 0, orders: 0 };
+      s.revenue += Number(o.revenue);
+      s.orders += 1;
+      byState.set(o.state_code, s);
+    }
+    const cf = evidence.crossFilter;
+    grid.replaceChildren(
+      ...[...byState.values()].map((s) => {
+        const tile = document.createElement("div");
+        tile.className = "tile" + (cf.isSelected(s) ? " on" : cf.isDimmed(s) ? " dim" : "");
+        tile.textContent = `${s.state_code} $${Math.round(s.revenue / 1000)}k`;
+        tile.onclick = (e) => cf.select(s, { multi: e.shiftKey || e.metaKey || e.ctrlKey });
+        return tile;
+      })
+    );
+  }
+  evidence.subscribe(render);
+  await render();
+</script>
+{% /html %}
+````
+
+A second block on the same page that selects on `channel` and aggregates the same `orders` query filters this one and is filtered by it, and a `big_value` on `data="orders"` follows both. One query serves them all because none of them groups it: the grouping is in the block.
 
 ### Choosing what a click selects
 
@@ -147,6 +215,17 @@ A component **highlights** a selection when it shows every field the selection i
 A selection is applied to another component's query as a `WHERE` predicate on the selected column. Evidence resolves the column against the consuming component's own query, so it works across components that use different `data` sources as long as they share the column name (for example `region` in both `orders` and `returns`).
 
 A brushed range is applied as `column >= start AND column < end` (or `<= end` when the range isn't snapped to date buckets). If the consuming component doesn't have the selected column, the selection is skipped for that component rather than breaking its query. When two components select on the same aggregation expression (for example `date_trunc('month', order_date)`), Evidence reuses the expression rather than the alias, so date grains and calculated dimensions filter correctly too.
+
+The predicate is applied to the query's result, so a query that has already grouped the selected column away (`select channel, sum(revenue) from orders group by channel`) is not narrowed by a `state` selection — Evidence never rewrites the SQL you wrote. To make such a query follow the page, write the selections into it yourself with `{{cross_filter}}` (or `{{cross_filter:sales}}` for a named group), which renders as a predicate on the selected column names — `1=1` when nothing is selected:
+
+```sql revenue_by_channel
+select channel, sum(revenue) as revenue
+from orders
+where {{cross_filter}}
+group by channel
+```
+
+Two things follow from writing it in by hand. The predicate names every selected column, so every column that can be selected on the page must exist in that `from`. And the query is narrowed by its own component's selection too, so a chart on it filters down to the clicked bar rather than highlighting it — use `{{cross_filter}}` for KPIs and grouped detail queries, and let the charts that make selections query the row-level data.
 
 Cross-filter selections combine with your existing [filter components](/components/filter_bar), `where` clauses and `date_range` settings — they add to those constraints rather than replacing them.
 

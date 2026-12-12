@@ -2,9 +2,13 @@ import Markdoc, { type Config, type Node, type ValidationError } from '@markdoc/
 import type { UserComponentSchema } from '../../types';
 import { DATE_RANGE_ATTRIBUTE } from '../../common/date-options';
 import { SQL_OPTIONS, REFRESH_INTERVAL_ATTRIBUTE } from '../../common/sql-options';
-import { CROSS_FILTER_ATTRIBUTE } from '../../../cross-filter/cross-filter-attribute';
+import {
+	CROSS_FILTER_ATTRIBUTE,
+	CROSS_FILTER_SOURCE_COLUMNS_ATTRIBUTE
+} from '../../../cross-filter/cross-filter-attribute';
 import {
 	and,
+	crossFilterColumnsRequireCrossFilter,
 	filtersExist,
 	tableExists,
 	validateDateRange,
@@ -207,6 +211,7 @@ const attributes = {
 		affectsQuery: true
 	},
 	...CROSS_FILTER_ATTRIBUTE,
+	...CROSS_FILTER_SOURCE_COLUMNS_ATTRIBUTE,
 	...DATE_RANGE_ATTRIBUTE,
 	title: {
 		type: String,
@@ -277,6 +282,7 @@ export const schema = {
 		validateDateRange(),
 		validateSqlOptions(),
 		validateInfoRequiresTitle,
+		crossFilterColumnsRequireCrossFilter,
 		validateEmptyAttributes(),
 		validateVariablesInComponent()
 	),

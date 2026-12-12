@@ -10,6 +10,31 @@ describe('Inline Queries', () => {
 		inlineQueries = new InlineQueries({ filterContexts: undefined });
 	});
 
+	describe('filterIdsOf', () => {
+		test('reads the filters a query uses, as interpolation does', () => {
+			inlineQueries.set('orders', 'select * from sales where {{ cross_filter }}');
+			inlineQueries.set('by_channel', 'select channel, sum(revenue) from {{orders}} group by 1');
+			inlineQueries.set('plain', "select 1 -- see {{cross_filter}}\nfrom t where note like '%--%'");
+			inlineQueries.set(
+				'grouped',
+				'select 1 from t where {{cross_filter:sales}} and {{region.selected}}'
+			);
+			inlineQueries.set('loop_a', 'select * from {{loop_b}}');
+			inlineQueries.set('loop_b', 'select * from {{loop_a}} where {{cross_filter}}');
+
+			expect([...inlineQueries.filterIdsOf('orders')]).toEqual(['cross_filter']);
+			expect([...inlineQueries.filterIdsOf('by_channel')]).toEqual(['orders', 'cross_filter']);
+			expect([...inlineQueries.filterIdsOf('plain')]).toEqual([]);
+			expect([...inlineQueries.filterIdsOf('grouped')]).toEqual(['cross_filter:sales', 'region']);
+			expect([...inlineQueries.filterIdsOf('loop_a')]).toEqual([
+				'loop_b',
+				'loop_a',
+				'cross_filter'
+			]);
+			expect([...inlineQueries.filterIdsOf('missing')]).toEqual([]);
+		});
+	});
+
 	describe('stripTrailingSemicolons function', () => {
 		test('should strip single trailing semicolon', () => {
 			expect(stripTrailingSemicolons('SELECT * FROM users;')).toBe('SELECT * FROM users');

@@ -23,9 +23,10 @@
 	import { getPrintModeContext } from '../../../print-mode.context';
 	import { logger } from '../../../shims/logger';
 	import {
-		getSandboxRuntimeErrorsContext,
-		type ComponentErrorSource
+		ComponentErrorSource,
+		getSandboxRuntimeErrorsContext
 	} from '../../sandbox-runtime-errors-context.svelte';
+	import SandboxDiagnostics from '../../sandbox/SandboxDiagnostics.svelte';
 	import HtmlSandbox from './sandbox/HtmlSandbox.svelte';
 	import HtmlModal from './HtmlModal.svelte';
 	import { getPageListContext } from './page-list-context';
@@ -38,6 +39,8 @@
 		blockedLinkHostMessage
 	} from './link-hosts';
 	import { isSafeInternalPath } from './sandbox/html-protocol';
+	import { createCrossFilterBinding } from '../../../cross-filter/cross-filter-binding.svelte';
+	import { SandboxCrossFilterHost } from '../../sandbox/cross-filter-host.svelte';
 	import type {
 		HtmlVariables,
 		HtmlThemeSnapshot,
@@ -129,6 +132,29 @@
 		return out;
 	});
 
+	// The block's handle on the page cross-filter. Its queries are consumers like any
+	// chart's; `cross_filter_columns` names the fields its own `evidence.crossFilter.select`
+	// calls pick, which also makes it a peer (highlight, not filter) on those fields.
+	const crossFilterBinding = createCrossFilterBinding({
+		enabled: () => props.cross_filter,
+		data: () => undefined,
+		connection: () => connection,
+		columns: () => (props.cross_filter_columns ?? []).map((name) => ({ alias: name, sql: name })),
+		selectColumns: () => props.cross_filter_columns,
+		resultColumns: () => crossFilterHost.resultColumns
+	});
+	const crossFilterHost = new SandboxCrossFilterHost(crossFilterBinding, {
+		report: (message) => {
+			logger.warn(message);
+			errorSource?.report({ level: 'warn', source: 'script', message });
+		},
+		filtersItself: (name, filterId) => inlineQueries?.filterIdsOf(name).has(filterId) ?? false
+	});
+	$effect(() => crossFilterBinding.register());
+	const crossFilterState = $derived(crossFilterHost.state);
+	const onCrossFilterMessage = (message: { type: string } & Record<string, unknown>) =>
+		crossFilterHost.handleMessage(message);
+
 	// Ids of filters this block created via `evidence.filters.create`. Tracked so
 	// we can tear them down when the block unmounts (they're not anchored to an
 	// AST node, so nothing else reaps them). Plain Set — pure bookkeeping, no UI
@@ -204,7 +230,10 @@
 	 * race (a freshly-added block asking before the page registered its ```sql
 	 * block) would otherwise leave the block permanently blank until re-pasted.
 	 */
-	async function runQuery(name: string): Promise<HtmlQueryResponse> {
+	async function runQuery(
+		name: string,
+		options?: { crossFilter?: boolean }
+	): Promise<HtmlQueryResponse> {
 		if (!inlineQueries) {
 			throw new Error('No queries are available on this page.');
 		}
@@ -213,8 +242,16 @@
 			name,
 			{ isDisposed: () => disposed }
 		);
-		const result = await connection.query(`SELECT * FROM ${subquery}`);
+		// Other components' selections narrow the block's data as they would a chart's on `data=name`.
+		const predicate =
+			options?.crossFilter === false
+				? undefined
+				: await crossFilterHost.predicateFor(name, connection.dialect);
+		const result = await connection.query(
+			predicate ? `SELECT * FROM ${subquery} WHERE ${predicate}` : `SELECT * FROM ${subquery}`
+		);
 		if (result.error) throw new Error(result.error);
+		crossFilterHost.noteResultColumns(name, result.columns);
 		return { rows: result.rows as Record<string, unknown>[] };
 	}
 
@@ -287,9 +324,13 @@
 		window.open(url, '_blank', 'noopener,noreferrer');
 	}
 
+	// Without a page context (CLI, preview) the block keeps its own list, so the diagnostics strip still has something to show.
 	let errorSource = $state<ComponentErrorSource | undefined>();
 	$effect(() => {
-		if (!sandboxRuntimeErrors) return;
+		if (!sandboxRuntimeErrors) {
+			errorSource = new ComponentErrorSource(componentId, 'html');
+			return;
+		}
 		errorSource = sandboxRuntimeErrors.register(componentId, 'html');
 		return () => {
 			sandboxRuntimeErrors.unregister(componentId);
@@ -318,6 +359,7 @@
 	$effect(() => {
 		return () => {
 			disposed = true;
+			crossFilterHost.dispose();
 			for (const id of createdFilterIds) {
 				if (pageFilters?.isExternal(id)) pageFilters.remove(id);
 			}
@@ -331,11 +373,13 @@
 	variables={evidenceVariables}
 	theme={themeSnapshot}
 	filters={filtersSnapshot}
+	crossFilter={crossFilterState}
 	{printing}
 	{runQuery}
 	{listPages}
 	{onFilterSet}
 	{onFilterCreate}
+	{onCrossFilterMessage}
 	{onModalOpen}
 	{onModalClose}
 	{onNavigate}
@@ -345,6 +389,7 @@
 	onError={(message) => (sandboxError = message)}
 	onLog={(entry) => errorSource?.report(entry)}
 />
+<SandboxDiagnostics source={errorSource} surface={rendererContext.context} />
 
 <HtmlModal
 	bind:open={modal.open}
@@ -353,11 +398,13 @@
 	variables={evidenceVariables}
 	theme={themeSnapshot}
 	filters={filtersSnapshot}
+	crossFilter={crossFilterState}
 	{printing}
 	{runQuery}
 	{listPages}
 	{onFilterSet}
 	{onFilterCreate}
+	{onCrossFilterMessage}
 	{onNavigate}
 	{onOpenUrl}
 	onLog={(entry) => errorSource?.report(entry)}

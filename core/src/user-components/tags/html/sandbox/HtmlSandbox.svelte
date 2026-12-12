@@ -33,10 +33,15 @@
 		type HtmlVariables,
 		type HtmlThemeSnapshot,
 		type HtmlFiltersSnapshot,
+		type HtmlQueryRequest,
 		type HtmlQueryResponse,
 		type HtmlPageEntry
 	} from './html-protocol';
 	import type { SandboxLogEntry } from '../../../sandbox/log-protocol';
+	import {
+		INACTIVE_CROSS_FILTER_STATE,
+		type SandboxCrossFilterState
+	} from '../../../sandbox/cross-filter-protocol';
 
 	type Props = {
 		/** The author's raw HTML+JS body. */
@@ -44,15 +49,19 @@
 		variables: HtmlVariables;
 		theme: HtmlThemeSnapshot;
 		filters: HtmlFiltersSnapshot;
+		/** The block's view of the page cross-filter (`evidence.crossFilter`); omitted hosts expose it inactive. */
+		crossFilter?: SandboxCrossFilterState;
 		printing?: boolean;
 		/** Resolve a named query to its rows (parent owns QueryService access). */
-		runQuery: (name: string) => Promise<HtmlQueryResponse>;
+		runQuery: (name: string, options?: { crossFilter?: boolean }) => Promise<HtmlQueryResponse>;
 		/** `evidence.pages()` — pages the viewer can open; omitted hosts answer `[]`. */
 		listPages?: () => Promise<HtmlPageEntry[]>;
 		/** Cross-filter callback for `evidence.filters.set(id, value)`. */
 		onFilterSet?: (id: string, value: unknown) => void;
 		/** New-filter callback for `evidence.filters.create(id, value, { column })`. */
 		onFilterCreate?: (id: string, value: unknown, column?: string) => void;
+		/** `evidence.crossFilter.*` messages; returns whether the message was one. */
+		onCrossFilterMessage?: (message: { type: string } & Record<string, unknown>) => boolean;
 		/** `evidence.modal.open(...)` — parent renders a full-page modal over the report. */
 		onModalOpen?: (payload: { title?: string; html: string }) => void;
 		/** `evidence.modal.close()` — close the block's modal. */
@@ -76,11 +85,13 @@
 		variables,
 		theme,
 		filters,
+		crossFilter = INACTIVE_CROSS_FILTER_STATE,
 		printing = false,
 		runQuery,
 		listPages,
 		onFilterSet,
 		onFilterCreate,
+		onCrossFilterMessage,
 		onModalOpen,
 		onModalClose,
 		onNavigate,
@@ -118,16 +129,18 @@
 		theme,
 		filters,
 		printing,
-		mode
+		mode,
+		crossFilter
 	});
 
 	// Handlers are registered once at connect time, so read fresh state inside
 	// them — runQuery closes over the parent's reactive QueryService context.
 	const requestHandlers = {
 		[HTML_QUERY_REQUEST]: async (payload: unknown) => {
-			const name = (payload as { name?: unknown })?.name;
+			const request = payload as Partial<HtmlQueryRequest> | undefined;
+			const name = request?.name;
 			if (typeof name !== 'string') throw new Error('query request missing a name');
-			return runQuery(name);
+			return runQuery(name, request?.crossFilter === false ? { crossFilter: false } : undefined);
 		},
 		[HTML_PAGES_REQUEST]: async () => ({ pages: (await listPages?.()) ?? [] })
 	};
@@ -142,13 +155,14 @@
 		theme: HtmlThemeSnapshot;
 		filters: HtmlFiltersSnapshot;
 		mode: HtmlMode;
+		crossFilter: SandboxCrossFilterState;
 	} | null = null;
 
 	function onConnect(post: (message: Record<string, unknown>) => void): void {
 		postToFrame = post;
 		// `init` (posted at handshake) already carried the current html + state,
 		// so seed the mirror with them — the effect below only posts on change.
-		sent = { html, variables, theme, filters, mode };
+		sent = { html, variables, theme, filters, mode, crossFilter };
 	}
 
 	$effect(() => {
@@ -163,13 +177,15 @@
 			variables !== sent.variables ||
 			theme !== sent.theme ||
 			filters !== sent.filters ||
-			mode !== sent.mode
+			mode !== sent.mode ||
+			crossFilter !== sent.crossFilter
 		) {
-			postToFrame({ type: 'state-change', variables, theme, filters, mode });
+			postToFrame({ type: 'state-change', variables, theme, filters, mode, crossFilter });
 			sent.variables = variables;
 			sent.theme = theme;
 			sent.filters = filters;
 			sent.mode = mode;
+			sent.crossFilter = crossFilter;
 		}
 	});
 
@@ -181,7 +197,9 @@
 		// Unknown / malformed shapes are silently dropped — the runtime bundle
 		// is the only producer; the diagnostics feed already catches author
 		// mistakes via the SDK's own validation before they reach this point.
-		if (message.type === 'filter-set') {
+		if (message.type.startsWith('cross-filter-')) {
+			onCrossFilterMessage?.(message);
+		} else if (message.type === 'filter-set') {
 			const validated = validateFilterSetMessage(message);
 			if (validated) onFilterSet?.(validated.id, validated.value);
 		} else if (message.type === 'filter-create') {

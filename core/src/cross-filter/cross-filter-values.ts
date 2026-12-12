@@ -1,10 +1,32 @@
 import { z } from 'zod';
 import { escapeSqlValue, type SqlDialect, type TimestampKind } from '../sql-dialect';
 import { isSqlSentinelChar } from '../interpolate-query-strings';
+import { tupleKey } from './cross-filter-match';
+
+export {
+	compareScalars,
+	hasTuple,
+	isInRange,
+	normalizeCrossFilterScalar,
+	trimTrailingZeros,
+	tupleKey,
+	tuplesEqual
+} from './cross-filter-match';
 
 // Kept typed: quoting `3` as `'3'` errors on strict warehouses (BigQuery INT64 vs STRING).
 // finite: JSON.parse('1e400') is Infinity, which would interpolate as a bare token.
-const finiteNumberSchema = z.number().finite();
+// normal: ClickHouse's lexer rejects a subnormal literal (`5e-324`), which would fail every consumer's query.
+export const MIN_NORMAL_NUMBER = 2.2250738585072014e-308;
+export const isNormalNumber = (n: number) => n === 0 || Math.abs(n) >= MIN_NORMAL_NUMBER;
+const finiteNumberSchema = z
+	.number()
+	.finite()
+	.refine(isNormalNumber, { message: 'Number is too small to be a SQL literal' });
+
+// Column and query names are identifiers; nothing a warehouse accepts comes near this. Values are
+// not bounded one by one: the whole link is (`MAX_CROSS_FILTER_URL_LENGTH`), and `capSelections`
+// writes only what fits, so a selection the page made always reloads.
+export const MAX_CROSS_FILTER_NAME_LENGTH = 1024;
 
 const safeStringSchema = z
 	.string()
@@ -27,6 +49,7 @@ export const crossFilterColumnSchema = z.object({
 	name: z
 		.string()
 		.min(1)
+		.max(MAX_CROSS_FILTER_NAME_LENGTH)
 		.refine((s) => !UNSAFE_COLUMN_NAME_CHARS.test(s), {
 			message: 'Column names cannot contain control or private-use characters'
 		}),
@@ -42,7 +65,7 @@ export type CrossFilterGrain = z.infer<typeof crossFilterGrainSchema>;
 // Tuples, not per-column sets, so `(Jan, A)` + `(Feb, B)` selects two marks rather than the cross product.
 export const crossFilterTupleSelectionSchema = z
 	.object({
-		data: z.string().optional(),
+		data: z.string().max(MAX_CROSS_FILTER_NAME_LENGTH).optional(),
 		columns: z.array(crossFilterColumnSchema).min(1),
 		tuples: z.array(z.array(crossFilterScalarSchema)).min(1),
 		grain: crossFilterGrainSchema.optional()
@@ -65,7 +88,7 @@ export const crossFilterRangeSchema = z.object({
 export type CrossFilterRange = z.infer<typeof crossFilterRangeSchema>;
 
 export const crossFilterRangeSelectionSchema = z.object({
-	data: z.string().optional(),
+	data: z.string().max(MAX_CROSS_FILTER_NAME_LENGTH).optional(),
 	columns: z.array(crossFilterColumnSchema).length(1),
 	range: crossFilterRangeSchema,
 	grain: crossFilterGrainSchema.optional()
@@ -82,12 +105,6 @@ export type CrossFilterSelection = CrossFilterTupleSelection | CrossFilterRangeS
 function compareCodeUnits(a: string, b: string): number {
 	if (a === b) return 0;
 	return a < b ? -1 : 1;
-}
-
-export function trimTrailingZeros(text: string): string {
-	let end = text.length;
-	while (end > 0 && text[end - 1] === '0') end--;
-	return text.slice(0, end);
 }
 
 /** Identity of a selection: the set of fields it is on, order-independent. */
@@ -122,15 +139,22 @@ export type CrossFilterValue = z.infer<typeof crossFilterValueSchema>;
 // The URL carries every value; around 3,000 it outgrows request limits and the page 414s.
 export const MAX_CROSS_FILTER_VALUES = 1000;
 
+// The most `?cross_filter=` JSON the page writes or reads; a longer link is refused before it is parsed.
+export const MAX_CROSS_FILTER_URL_LENGTH = 64 * 1024;
+
 /** One value per field of each selected tuple; a brushed range is one. */
 export function selectionValueCount(selection: CrossFilterSelection): number {
 	return isRangeSelection(selection) ? 1 : selection.tuples.length * selection.columns.length;
 }
 
-/** `selections` cut to `limit` values, keeping earlier selections (and earlier tuples) first. */
+/**
+ * `selections` cut to `limit` values and to `maxLength` characters of JSON, keeping earlier
+ * selections (and earlier tuples) first — the shape the URL can carry and read back.
+ */
 export function capSelections(
 	selections: readonly CrossFilterSelection[],
-	limit = MAX_CROSS_FILTER_VALUES
+	limit = MAX_CROSS_FILTER_VALUES,
+	maxLength = MAX_CROSS_FILTER_URL_LENGTH
 ): { selections: CrossFilterSelection[]; truncated: boolean } {
 	let remaining = limit;
 	let truncated = false;
@@ -149,66 +173,25 @@ export function capSelections(
 		out.push({ ...selection, tuples: selection.tuples.slice(0, fit) });
 		remaining -= fit * selection.columns.length;
 	}
+	// Long values can outgrow the link within the value cap; drop from the end until it fits.
+	// Sizes are measured once: an element removed from a JSON array frees its own text plus a comma.
+	let size = JSON.stringify(out).length;
+	while (out.length > 0 && size > maxLength) {
+		truncated = true;
+		const last = out[out.length - 1];
+		if (isRangeSelection(last) || last.tuples.length <= 1) {
+			size -= JSON.stringify(last).length + (out.length > 1 ? 1 : 0);
+			out.pop();
+			continue;
+		}
+		let keep = last.tuples.length;
+		while (keep > 1 && size > maxLength) {
+			keep -= 1;
+			size -= JSON.stringify(last.tuples[keep]).length + 1;
+		}
+		out[out.length - 1] = { ...last, tuples: last.tuples.slice(0, keep) };
+	}
 	return { selections: out, truncated };
-}
-
-const ISO_TIMESTAMP =
-	/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:\.(\d+))?(?:Z|([+-])(\d{2}):?(\d{2}))?$/;
-
-const pad = (n: number) => String(n).padStart(2, '0');
-
-function utcDateTime(epochMs: number): { date: string; time: string } {
-	const d = new Date(epochMs);
-	return {
-		date: `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`,
-		time: `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`
-	};
-}
-
-// An offset timestamp becomes its UTC wall clock, the same convention a Date gets.
-function isoToUtcWallClock(match: RegExpExecArray): string {
-	const [, date, time, fraction, sign, hours, minutes] = match;
-	const local = Date.parse(`${date}T${time}Z`);
-	if (!sign || Number.isNaN(local)) return wallClock(date, time, fraction);
-	const offsetMs = (Number(hours) * 60 + Number(minutes)) * 60_000 * (sign === '+' ? 1 : -1);
-	const utc = utcDateTime(local - offsetMs);
-	return wallClock(utc.date, utc.time, fraction);
-}
-
-// Trailing zeros dropped so wall-clock strings still sort numerically.
-function wallClock(date: string, time: string, fraction = ''): string {
-	const frac = trimTrailingZeros(fraction);
-	if (frac) return `${date} ${time}.${frac}`;
-	return time === '00:00:00' ? date : `${date} ${time}`;
-}
-
-/**
- * Dates become wall-clock strings so one literal compares against DATE and DATETIME columns
- * everywhere. Engines deliver many date columns as ISO strings, so strings are rewritten too,
- * unless `jsType` says the column is text, in which case the value stays byte-for-byte as stored.
- */
-export function normalizeCrossFilterScalar(
-	value: unknown,
-	jsType?: string
-): CrossFilterScalar | undefined {
-	if (value === undefined) return undefined;
-	if (value === null) return null;
-	if (typeof value === 'boolean') return value;
-	if (typeof value === 'number') return Number.isFinite(value) ? value : String(value);
-	if (typeof value === 'bigint') {
-		return Number.isSafeInteger(Number(value)) ? Number(value) : value.toString();
-	}
-	if (value instanceof Date) {
-		if (Number.isNaN(value.getTime())) return undefined;
-		const { date, time } = utcDateTime(value.getTime());
-		return wallClock(date, time, String(value.getUTCMilliseconds()).padStart(3, '0'));
-	}
-	if (typeof value === 'string') {
-		if (jsType === 'string') return value;
-		const match = ISO_TIMESTAMP.exec(value);
-		return match ? isoToUtcWallClock(match) : value;
-	}
-	return String(value);
 }
 
 const INEXACT_NUMBER_TYPE =
@@ -236,31 +219,6 @@ export function isExactMatchColumn(column: { jsType: string; clickhouseType?: st
 		default:
 			return true;
 	}
-}
-
-/** Stable identity for a tuple — used for selected-mark lookups and dedupe. */
-export function tupleKey(tuple: readonly CrossFilterScalar[]): string {
-	return JSON.stringify(tuple);
-}
-
-const tupleKeySets = new WeakMap<readonly (readonly CrossFilterScalar[])[], Set<string>>();
-
-// Every mark asks this on each render; a long shared-link selection makes a linear scan per mark quadratic.
-// Selections are replaced, never mutated, so a set per tuples array stays valid.
-export function hasTuple(
-	tuples: readonly (readonly CrossFilterScalar[])[],
-	tuple: readonly CrossFilterScalar[]
-): boolean {
-	let keys = tupleKeySets.get(tuples);
-	if (!keys) {
-		keys = new Set(tuples.map(tupleKey));
-		tupleKeySets.set(tuples, keys);
-	}
-	return keys.has(tupleKey(tuple));
-}
-
-export function tuplesEqual(a: readonly CrossFilterScalar[], b: readonly CrossFilterScalar[]) {
-	return a.length === b.length && a.every((v, i) => v === b[i]);
 }
 
 export function renderScalarLiteral(value: CrossFilterScalar, dialect?: SqlDialect): string {
@@ -377,21 +335,6 @@ export function renderRangePredicate(
 		(tz === 'utc' && dialect?.utcTimestampLiteral && sessionBucketEnd(op, range, dialect)) ||
 		op.literal(range.to);
 	return `(${op.expr} >= ${op.literal(range.from)} AND ${op.expr} ${upper} ${end})`;
-}
-
-// String order is correct for the wall-clock date strings `normalizeCrossFilterScalar` produces.
-export function compareScalars(a: string | number, b: string | number): number {
-	if (typeof a === 'number' && typeof b === 'number') return a - b;
-	const as = String(a);
-	const bs = String(b);
-	return as < bs ? -1 : as > bs ? 1 : 0;
-}
-
-export function isInRange(value: CrossFilterScalar, range: CrossFilterRange): boolean {
-	if (value === null || typeof value === 'boolean') return false;
-	if (compareScalars(value, range.from) < 0) return false;
-	const end = compareScalars(value, range.to);
-	return range.exclusiveEnd ? end < 0 : end <= 0;
 }
 
 // A consumer sharing only some of a selection's columns filters on what it has (as Tableau does).

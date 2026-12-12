@@ -279,6 +279,12 @@
 			case 'ready':
 				// Handled separately on the window-message path during handshake.
 				return;
+			case 'escape':
+				// Cancelable, so a dialog that owns this Escape can preventDefault() and the page's clear-on-Escape stands down.
+				iframeEl?.dispatchEvent(
+					new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+				);
+				return;
 			case 'diag': {
 				const validated = validateDiagnosticsMessage(message);
 				if (!validated) return;

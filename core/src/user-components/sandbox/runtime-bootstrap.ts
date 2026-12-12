@@ -154,8 +154,20 @@ export function bootSandbox<Init extends { type: 'init' }>(opts: BootSandboxOpti
 		if (host) onMessage?.(message as { type: string } & Record<string, unknown>, host);
 	}
 
+	// Author code that handles Escape itself (close a popover) calls preventDefault and keeps
+	// it; its listeners may run after this one, so decide once the dispatch has finished.
+	function forwardEscape(event: KeyboardEvent): void {
+		if (event.key !== 'Escape') return;
+		const target = event.target as HTMLElement | null;
+		if (target?.closest?.('input, textarea, select, [contenteditable]')) return;
+		setTimeout(() => {
+			if (!event.defaultPrevented) postToParent({ type: 'escape' });
+		}, 0);
+	}
+
 	function start(): void {
 		installConsoleForwarding(postLog);
+		window.addEventListener('keydown', forwardEscape);
 		// Note: we deliberately don't call installErrorForwarding here — most
 		// consumers want their OWN window.error handler (e.g. for a visual
 		// overlay) and would double-fire if both ran. Consumers opt in via

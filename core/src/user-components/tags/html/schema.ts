@@ -1,6 +1,15 @@
 import Markdoc, { type Config, type Node } from '@markdoc/markdoc';
 import type { UserComponentSchema } from '../../types';
-import { and, validateEmptyAttributes, type Validator } from '../../validators';
+import {
+	and,
+	crossFilterColumnsRequireCrossFilter,
+	validateEmptyAttributes,
+	type Validator
+} from '../../validators';
+import {
+	CROSS_FILTER_ATTRIBUTE,
+	CROSS_FILTER_SOURCE_COLUMNS_ATTRIBUTE
+} from '../../../cross-filter/cross-filter-attribute';
 import { WIDTH_ATTRIBUTE } from '../../common/width-attribute';
 import { HEIGHT_ATTRIBUTE } from '../../common/height-attribute';
 import { extractHtmlSource } from './extract-html-source';
@@ -188,6 +197,8 @@ const validateDynamicOpenUrl: Validator = (node, config) => {
 const attributes = {
 	...WIDTH_ATTRIBUTE,
 	...HEIGHT_ATTRIBUTE,
+	...CROSS_FILTER_ATTRIBUTE,
+	...CROSS_FILTER_SOURCE_COLUMNS_ATTRIBUTE,
 	linkHosts: {
 		type: String,
 		required: false,
@@ -273,6 +284,7 @@ export const schema = {
 		validateDollarTokens,
 		validateUnpassedVariableReads,
 		validateDynamicOpenUrl,
+		crossFilterColumnsRequireCrossFilter,
 		validateEmptyAttributes()
 	),
 	selfClosing: false,
@@ -344,7 +356,7 @@ export const schema = {
 	extraDocsSections: [
 		{
 			title: 'The evidence API',
-			content: `Every script inside the block can reach a single \`evidence\` object. It is the only bridge to the page — data, variables, theme, filters, and lifecycle all hang off it.
+			content: `Every script inside the block can reach a single \`evidence\` object. It is the only bridge to the page — data, variables, theme, filters, and lifecycle all hang off it. In the editor, typing \`evidence.\` inside the block lists its members with their signatures.
 
 | Member | What it does |
 | --- | --- |
@@ -356,6 +368,7 @@ export const schema = {
 | \`evidence.onResize(cb)\` | Fires when the block's width changes. Returns an unsubscribe fn (see Sizing). |
 | \`evidence.subscribe(cb)\` | Fires on any state change — variables, filters, or theme. Returns an unsubscribe fn. |
 | \`evidence.filters\` | \`get()\`, \`set(id, value)\`, \`create(id, value, { column })\`, \`subscribe(cb)\` — see Parameterizing Queries. |
+| \`evidence.crossFilter\` | \`isSelected(values)\`, \`isDimmed(values)\`, \`anySelection\`, \`select(values, { multi })\`, \`selectRange(column, from, to)\`, \`clear()\`, \`subscribe(cb)\` — take part in page cross-filtering; see Cross-filtering. |
 | \`evidence.modal.open({ title, html })\` / \`.close()\` | Open a full-page modal the parent renders over the report, in a nested sandbox with the same \`evidence\` API. |
 | \`evidence.navigate(path)\` | Navigate to another page in the app (a drill-through). Same-origin internal paths only. |
 | \`evidence.pages()\` | The pages the current viewer can open, as \`[{ title, path, project, directory }]\` — for building navigation. Respects access rules where the host has them (the editor lists every page); returns \`[]\` where no page list is available. Pass \`path\` to \`evidence.navigate\`. See [Access-Aware Navigation](/guides/access-aware-navigation) for menus, gated sections and search. |
@@ -363,6 +376,34 @@ export const schema = {
 | \`evidence.ready()\` | Signal that the first render is done. Call it after async draws so PDF/PNG export captures a finished frame. |
 
 The reliable pattern is to wrap your draw in \`async function render() { … }\`, then \`evidence.subscribe(render); await render();\` — \`evidence.query\` returns fresh rows each call, so the same function serves the first render and every reactive re-render.`
+		},
+		{
+			title: 'Cross-filtering',
+			content: `One rule covers every cross-filter component, this block included: **a selection on other columns filters the rows your queries return; a selection on your own \`cross_filter_columns\` highlights your marks instead.**
+
+When [cross-filtering](/features/cross-filtering) is on for the page (or \`cross_filter=true\` is set on the block), the rows \`evidence.query(name)\` returns are already narrowed by selections made on other components, and \`evidence.subscribe\` fires when a selection changes, so the usual \`render\` loop picks them up. Pass \`{ crossFilter: false }\` as a second argument to fetch a query without the selection applied. A selection only narrows a query that returns the selected column: a query that has grouped it away keeps every row, and the editor says so.
+
+To make selections from your own marks, name the columns a click selects on with \`cross_filter_columns=["state"]\` and call \`evidence.crossFilter\`:
+
+| Member | What it does |
+| --- | --- |
+| \`select(values, { multi })\` | Select the mark with these values, keyed by \`cross_filter_columns\` (extra keys are ignored, so pass the whole row). A plain call replaces the block's selection; \`multi: true\` toggles the mark in and out, as Ctrl/Cmd/Shift-click does on a built-in chart. |
+| \`selectRange(column, from, to, { exclusiveEnd })\` | Select a span on one of the block's columns, as a brush on a chart axis does. |
+| \`clear()\` | Clear the block's selection. |
+| \`isSelected(values)\` | Whether a mark with these values is inside the selection the block highlights. Synchronous, so it fits inside a draw loop. |
+| \`isDimmed(values)\` | Whether a mark with these values should fade: a selection the block highlights exists and the mark is outside it. The one call a draw loop needs. |
+| \`anySelection\` | Whether anything is selected anywhere on the page, including selections that already narrow the block's queries — for an "n of m selected" caption or a reset button. |
+| \`selections\` / \`columns\` / \`active\` | The selections the block highlights, its \`cross_filter_columns\`, and whether cross-filtering is on for it. |
+| \`subscribe(cb)\` | Fires when the block's selections change. Returns an unsubscribe fn. |
+
+\`\`\`js
+const rows = await evidence.query("sales_by_state");
+svg.selectAll("rect").data(rows)
+  .attr("opacity", d => evidence.crossFilter.isDimmed(d) ? 0.3 : 1)
+  .on("click", (event, d) => evidence.crossFilter.select(d, { multi: event.shiftKey }));
+\`\`\`
+
+Selections are keyed by field, so a \`state\` selected here highlights a \`state\` on a built-in map or pie and filters everything else, exactly as a click on a built-in chart would.`
 		},
 		{
 			title: 'Links',

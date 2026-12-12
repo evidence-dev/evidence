@@ -142,6 +142,10 @@ order by ord
   Enable cross-filtering: clicking a mark filters the other cross-filter components on the page and highlights the selection here. Use a string to scope to a named group, or false to opt out of a page-wide `cross_filter: true` frontmatter setting.
 </ResponseField>
 
+<ResponseField name="cross_filter_columns" type="array">
+  The query columns this component selects on when the author code calls `evidence.crossFilter.select(...)` (or, for custom_echart, when a mark is clicked), e.g. `["state"]`. Required for the component to make selections: unlike a built-in chart, nothing can infer which fields its marks represent. The rule for every cross-filter component: a selection on other columns filters the rows its queries return; a selection on these columns highlights its marks instead (`evidence.crossFilter.isSelected` / `isDimmed`). Does not enable cross-filtering by itself; use `cross_filter` or the page setting for that.
+</ResponseField>
+
 <ResponseField name="date_range" type="options group">
   Filter data to a time period. `date_range` is an OBJECT with `range` (the period) and optionally `date` (which column to filter on when the table has more than one). Shape: `date_range={ range="last 12 months" date="order_date" }`. `range` accepts predefined values (`last 7 days`, `month to date`), dynamic patterns (`Last 90 days`), custom windows (`2020-01-01 to 2023-03-01`), or partial ranges (`from 2020-01-01`, `until 2023-03-01`). Pass a plain string for `range` — the whole object is NOT a string.
 

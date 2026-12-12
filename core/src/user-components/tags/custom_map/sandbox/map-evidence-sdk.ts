@@ -15,7 +15,14 @@
  * `subscribe` / `onThemeChange` / `filters.subscribe` / `onVariablesChange`
  * callbacks. The author re-queries from their callback — rows are never pushed.
  */
+import {
+	clearCoalesced,
+	coalesceAsync,
+	type CoalescedCallback
+} from '../../../sandbox/coalesce-async';
 import type { SandboxHost } from '../../../sandbox/runtime-bootstrap';
+import { createCrossFilterSdk, type EvidenceCrossFilter } from '../../../sandbox/cross-filter-sdk';
+import type { SandboxCrossFilterState } from '../../../sandbox/cross-filter-protocol';
 import {
 	MAP_QUERY_REQUEST,
 	type InitMessage,
@@ -53,8 +60,12 @@ export interface EvidenceFilters {
 }
 
 export interface EvidenceMapApi {
-	/** Rows for a named query/SQL-file declared on the page. */
-	query(name: string): Promise<Record<string, unknown>[]>;
+	/**
+	 * Rows for a named query/SQL-file declared on the page. When cross-filtering is on,
+	 * selections made on other components narrow the rows, as they do a built-in chart's;
+	 * pass `{ crossFilter: false }` to read the query unfiltered.
+	 */
+	query(name: string, options?: { crossFilter?: boolean }): Promise<Record<string, unknown>[]>;
 	/** Values passed on the tag via `variables={…}`. Reactive via onVariablesChange. */
 	readonly variables: MapVariables;
 	/** Fires when any value in `evidence.variables` changes. Returns unsubscribe. */
@@ -63,11 +74,17 @@ export interface EvidenceMapApi {
 	readonly theme: EvidenceTheme;
 	/** Fires on theme/mode change. Returns unsubscribe. Call `map.setStyle(...)` here for dark mode. */
 	onThemeChange(cb: (theme: EvidenceTheme) => void): () => void;
-	/** Fires on ANY state change (variables, filters, theme). Returns unsubscribe. */
+	/** Fires on ANY state change (variables, filters, cross-filter selections, theme). Returns unsubscribe. */
 	subscribe(cb: () => void): () => void;
 	/** Fires when the block's size changes. Call `map.resize()` in the callback. Returns unsubscribe. */
 	onResize(cb: (size: EvidenceSize) => void): () => void;
 	filters: EvidenceFilters;
+	/**
+	 * The page cross-filter: select features from the map (`select`, `selectRange`, `clear`)
+	 * and highlight the current selection (`isSelected`, `selections`, `subscribe`). Needs
+	 * `cross_filter=true` (or the page setting) and `cross_filter_columns=[...]` on the tag.
+	 */
+	crossFilter: EvidenceCrossFilter;
 	/** Register cleanup (e.g. `() => map.remove()`) run before the map re-renders on an edit. */
 	onTeardown(cb: () => void): void;
 	/** Signal the first render is done, so PDF/PNG export captures a finished frame. */
@@ -80,6 +97,7 @@ export interface MapEvidenceSdk {
 		variables: MapVariables;
 		theme: MapThemeSnapshot;
 		filters: MapFiltersSnapshot;
+		crossFilter?: SandboxCrossFilterState;
 	}): void;
 	notifyResize(size: EvidenceSize): void;
 	/** Fire author teardown callbacks (before a re-render). */
@@ -106,17 +124,21 @@ export function createMapEvidenceSdk(host: SandboxHost, init: InitMessage): MapE
 	let theme: MapThemeSnapshot = init.theme;
 	let filters: MapFiltersSnapshot = init.filters;
 
-	const stateSubs = new Set<() => void>();
+	const stateSubs = new Set<CoalescedCallback<[]>>();
 	const themeSubs = new Set<(t: EvidenceTheme) => void>();
 	const filterSubs = new Set<(f: MapFiltersSnapshot) => void>();
 	const variableSubs = new Set<(v: MapVariables) => void>();
 	const resizeSubs = new Set<(s: EvidenceSize) => void>();
 	const teardownCbs = new Set<() => void>();
+	const crossFilterSdk = createCrossFilterSdk(host, init.crossFilter);
 
 	const themeView = (): EvidenceTheme => ({ mode: theme.mode, palette: [...theme.palette] });
 
 	const evidence: EvidenceMapApi = {
-		async query(name: string): Promise<Record<string, unknown>[]> {
+		async query(
+			name: string,
+			options?: { crossFilter?: boolean }
+		): Promise<Record<string, unknown>[]> {
 			if (typeof name !== 'string') {
 				const got = name === null ? 'null' : typeof name;
 				throw new Error(
@@ -128,7 +150,10 @@ export function createMapEvidenceSdk(host: SandboxHost, init: InitMessage): MapE
 					'evidence.query(name): `name` must not be empty. Pass the query name, e.g. evidence.query("locations").'
 				);
 			}
-			const response = await host.request<MapQueryResponse>(MAP_QUERY_REQUEST, { name });
+			const response = await host.request<MapQueryResponse>(MAP_QUERY_REQUEST, {
+				name,
+				...(options?.crossFilter === false ? { crossFilter: false } : {})
+			});
 			return response?.rows ?? [];
 		},
 		get variables() {
@@ -146,8 +171,12 @@ export function createMapEvidenceSdk(host: SandboxHost, init: InitMessage): MapE
 			return () => themeSubs.delete(cb);
 		},
 		subscribe(cb) {
-			stateSubs.add(cb);
-			return () => stateSubs.delete(cb);
+			const serial = coalesceAsync(cb);
+			stateSubs.add(serial);
+			return () => {
+				serial.cancel();
+				stateSubs.delete(serial);
+			};
 		},
 		onResize(cb) {
 			resizeSubs.add(cb);
@@ -186,6 +215,7 @@ export function createMapEvidenceSdk(host: SandboxHost, init: InitMessage): MapE
 				return () => filterSubs.delete(cb);
 			}
 		},
+		crossFilter: crossFilterSdk.crossFilter,
 		onTeardown(cb) {
 			if (typeof cb === 'function') teardownCbs.add(cb);
 		},
@@ -198,10 +228,12 @@ export function createMapEvidenceSdk(host: SandboxHost, init: InitMessage): MapE
 		variables: MapVariables;
 		theme: MapThemeSnapshot;
 		filters: MapFiltersSnapshot;
+		crossFilter?: SandboxCrossFilterState;
 	}): void {
 		const themeChanged = themesDiffer(theme, next.theme);
 		const filtersChanged = snapshotsDiffer(filters, next.filters);
 		const variablesChanged = snapshotsDiffer(variables, next.variables);
+		const crossFilterChanged = crossFilterSdk.applyState(next.crossFilter);
 
 		variables = next.variables;
 		theme = next.theme;
@@ -219,7 +251,7 @@ export function createMapEvidenceSdk(host: SandboxHost, init: InitMessage): MapE
 			const view = { ...variables };
 			for (const cb of variableSubs) cb(view);
 		}
-		if (themeChanged || filtersChanged || variablesChanged) {
+		if (themeChanged || filtersChanged || variablesChanged || crossFilterChanged) {
 			for (const cb of stateSubs) cb();
 		}
 	}
@@ -240,11 +272,12 @@ export function createMapEvidenceSdk(host: SandboxHost, init: InitMessage): MapE
 	}
 
 	function reset(): void {
-		stateSubs.clear();
+		clearCoalesced(stateSubs);
 		themeSubs.clear();
 		filterSubs.clear();
 		variableSubs.clear();
 		resizeSubs.clear();
+		crossFilterSdk.reset();
 	}
 
 	return { evidence, applyState, notifyResize, runTeardown, reset };

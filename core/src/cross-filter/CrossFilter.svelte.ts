@@ -1,6 +1,7 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { Filter, type FilterDeps, type FilterInit } from '../Filter.svelte';
 import { browser } from '../shims/env';
+import { logger } from '../shims/logger';
 import {
 	defaultDialect,
 	isSimpleIdentifier,
@@ -17,6 +18,7 @@ import {
 	capSelections,
 	crossFilterValueSchema,
 	hasTuple,
+	MAX_CROSS_FILTER_URL_LENGTH,
 	MAX_CROSS_FILTER_VALUES,
 	isPeer,
 	isRangeSelection,
@@ -110,12 +112,24 @@ export class CrossFilter extends Filter<CrossFilterValue> {
 				},
 				deserialize: (raw) => {
 					if (!raw.startsWith('[')) return undefined;
-					try {
-						const parsed = crossFilterValueSchema.safeParse(JSON.parse(raw));
-						return parsed.success ? withinLimit(parsed.data) : undefined;
-					} catch {
+					if (raw.length > MAX_CROSS_FILTER_URL_LENGTH) {
+						logger.warn(
+							`Ignoring ?cross_filter=: ${raw.length.toLocaleString('en-US')} characters is past the ${MAX_CROSS_FILTER_URL_LENGTH.toLocaleString('en-US')} this page reads.`
+						);
 						return undefined;
 					}
+					try {
+						const parsed = crossFilterValueSchema.safeParse(JSON.parse(raw));
+						if (parsed.success) return withinLimit(parsed.data);
+						const issue = parsed.error.issues[0];
+						const at = issue?.path.length ? ` at ${issue.path.join('.')}` : '';
+						logger.warn(`Ignoring ?cross_filter=: ${issue?.message ?? 'invalid'}${at}.`);
+					} catch (err) {
+						logger.warn(
+							`Ignoring ?cross_filter=: ${err instanceof Error ? err.message : 'not JSON'}.`
+						);
+					}
+					return undefined;
 				}
 			},
 			deps
@@ -282,9 +296,42 @@ export class CrossFilter extends Filter<CrossFilterValue> {
 			if (sql) applied.add(key);
 			if (typeof sql === 'string') parts.push(sql);
 		}
-		if (consumer.key) this.#recordApplied(consumer.key, applied);
+		if (consumer.key) {
+			this.#recordApplied(consumer.key, applied);
+			this.#recordResolvable(consumer.key, consumer);
+		}
 		if (pending) return FILTER_PENDING;
 		return parts.length > 0 ? parts.join(' AND ') : undefined;
+	}
+
+	// Column names each consumer could resolve a selection against (upper-cased, so a
+	// case-folding warehouse still matches); `undefined` while that is not knowable.
+	readonly #resolvableBy = new Map<object, ReadonlySet<string> | undefined>();
+
+	#recordResolvable(key: object, consumer: CrossFilterConsumer) {
+		// Without the query's column list, a raw same-`data` name still resolves: not knowable.
+		if (consumer.acceptRawAliases || !Array.isArray(consumer.tableColumns)) {
+			this.#resolvableBy.set(key, undefined);
+			return;
+		}
+		const names = new Set<string>();
+		for (const name of consumer.tableColumns) names.add(name.toUpperCase());
+		for (const column of consumer.columns ?? [])
+			if (!column.hasAgg) names.add(column.alias.toUpperCase());
+		this.#resolvableBy.set(key, names);
+	}
+
+	/**
+	 * Whether some component on the page could filter by a selection on `name`. True until any
+	 * has asked, and while one is still waiting for metadata: a block that selects on a name no
+	 * query returns is told so instead of writing a selection nothing applies.
+	 */
+	canResolveColumn(name: string): boolean {
+		if (this.#resolvableBy.size === 0) return true;
+		const wanted = name.toUpperCase();
+		for (const names of this.#resolvableBy.values())
+			if (names === undefined || names.has(wanted)) return true;
+		return false;
 	}
 
 	// Listed by id in `filters=[...]` there is no consumer to exclude peers or resolve columns for; components apply it through their binding.
@@ -318,6 +365,7 @@ export class CrossFilter extends Filter<CrossFilterValue> {
 		const applied = this.#appliedBy.get(consumer);
 		if (!applied) return;
 		this.#appliedBy.delete(consumer);
+		this.#resolvableBy.delete(consumer);
 		this.#released.set(consumer, applied);
 		this.#scheduleAppliedNotify();
 	}

@@ -12,8 +12,9 @@
 	import type { SQLProps, SQLQueryConfig } from '../../common/sql-options';
 	import { customEchartSql } from './sql';
 	import { stableQueries, componentSqlEnv } from '../../component-sql';
-	import { buildCustomEchartOptions } from './build-custom-echart-options';
+	import { buildCustomEchartOptions, crossFilterHighlightGap } from './build-custom-echart-options';
 	import { getElevatedChartTooltipCss } from '../../common/chart-tooltip-elevation';
+	import { logger } from '../../../shims/logger';
 	import {
 		parseCustomEchartConfig,
 		type ParsedCustomEchartConfig
@@ -23,9 +24,11 @@
 	import { interpolateJsSource } from './interpolate-js-source';
 	import EChartSandbox from './sandbox/EChartSandbox.svelte';
 	import {
-		getSandboxRuntimeErrorsContext,
-		type ComponentErrorSource
+		ComponentErrorSource,
+		getSandboxRuntimeErrorsContext
 	} from '../../sandbox-runtime-errors-context.svelte';
+	import SandboxDiagnostics from '../../sandbox/SandboxDiagnostics.svelte';
+	import { getRendererContext } from '../../Renderer/renderer-context';
 	import { getQueryInfoContext } from '../../../query-info-context.svelte';
 	import { getRepeatContext } from '../repeat/repeat-context';
 	import { Query } from '../../../Query.svelte';
@@ -37,8 +40,11 @@
 	import { getAutoRefreshContext } from '../../../auto-refresh.context.svelte';
 	import {
 		createCrossFilterBinding,
+		isMultiSelectEvent,
 		withCrossFilterProps
 	} from '../../../cross-filter/cross-filter-binding.svelte';
+	import { crossFilterDimOpacity } from '../echarts/cross-filter-highlight';
+	import type { ECElementEvent } from 'echarts';
 	import { getLocaleContext } from '../../../locale/locale.context.svelte';
 
 	const { getComponentId, setError, hasBlockingErrors } = getComponentWrapperContext();
@@ -49,6 +55,7 @@
 	// the chat panel can include them in debug_code requests. Visual error
 	// display via setError still fires independently.
 	const sandboxRuntimeErrors = getSandboxRuntimeErrorsContext();
+	const rendererContext = getRendererContext();
 
 	// `config` is the tag body's fence content, injected by the schema transform
 	type Props = UserComponentProps<typeof schema> & SQLProps & { config?: string };
@@ -117,9 +124,13 @@
 	// register/unregister are pure writes (SvelteMap.set/.delete) so no
 	// caller-side untrack needed — they don't subscribe this effect to the
 	// context's source map.
+	// Without a page context (CLI, preview) the block keeps its own list, so the diagnostics strip still has something to show.
 	let errorSource = $state<ComponentErrorSource | undefined>();
 	$effect(() => {
-		if (!sandboxRuntimeErrors) return;
+		if (!sandboxRuntimeErrors) {
+			errorSource = new ComponentErrorSource(componentId, 'custom_echart');
+			return;
+		}
 		errorSource = sandboxRuntimeErrors.register(componentId, 'custom_echart');
 		return () => {
 			sandboxRuntimeErrors.unregister(componentId);
@@ -127,15 +138,15 @@
 		};
 	});
 
-	// When the JS body changes, reset this component's entries so the agent's
+	// When the body changes, reset this component's entries so the agent's
 	// next debug_code call doesn't reason against stale failures from a
-	// version the author has already moved past. JSON5 bodies skipped — they
-	// have no sandbox runtime and can't produce these entries. clear() reads
+	// version the author has already moved past (a JSON5 body has no sandbox
+	// runtime, but it can carry the highlight-gap warning below). clear() reads
 	// entries.length internally; ComponentErrorSource untracks that read so
 	// the effect doesn't subscribe to entries (would clear on every push).
 	$effect(() => {
-		if (!isJs) return;
-		void jsSource;
+		if (isJs) void jsSource;
+		else void props.config;
 		errorSource?.clear();
 	});
 	let sandboxError = $state<string | undefined>(undefined);
@@ -144,11 +155,61 @@
 	const info = $derived(resolveText(props.info) ?? '');
 	const info_link = $derived(resolveText(props.info_link) ?? '');
 	const info_link_title = $derived(resolveText(props.info_link_title) ?? '');
+	// Nothing can infer which fields an author-drawn mark represents, so the chart only
+	// becomes a source when `cross_filter_columns` names them; `select *` keeps alias = column.
 	const crossFilter = createCrossFilterBinding({
 		enabled: () => props.cross_filter,
 		data: () => resolveText(props.data),
-		connection: () => connection
+		connection: () => connection,
+		columns: () => (props.cross_filter_columns ?? []).map((name) => ({ alias: name, sql: name })),
+		selectColumns: () => props.cross_filter_columns,
+		resultColumns: () => query.result?.columns
 	});
+	$effect(() => crossFilter.register());
+
+	function handleSeriesClick(params: ECElementEvent) {
+		const row = clickedRow(params);
+		if (row) crossFilter.toggle(row, { multi: isMultiSelectEvent(params.event?.event) });
+	}
+	function handleBlankClick() {
+		if (crossFilter.hasPeerSelection) crossFilter.clear();
+	}
+	// A dataset-driven mark hands back its source row; an author-mapped item (`{ name, value }`)
+	// lacks the selected columns and falls back to the row at its index (right when row-aligned).
+	function clickedRow(params: ECElementEvent): Record<string, unknown> | undefined {
+		const datum = params.data;
+		const item =
+			datum !== null && typeof datum === 'object' && !Array.isArray(datum)
+				? (datum as Record<string, unknown>)
+				: undefined;
+		const columns = props.cross_filter_columns ?? [];
+		return item && columns.every((column) => column in item)
+			? item
+			: (rows[params.dataIndex] as Record<string, unknown> | undefined);
+	}
+
+	// Row indexes a peer selection keeps at full opacity; undefined while nothing is selected.
+	const selectedRows = $derived.by(() => {
+		if (!crossFilter.hasPeerSelection) return undefined;
+		const selected = new Set<number>();
+		rows.forEach((row, i) => {
+			if (crossFilter.isSelected(row as Record<string, unknown>)) selected.add(i);
+		});
+		return selected;
+	});
+	const crossFilterHighlight = $derived(
+		selectedRows ? { selected: selectedRows, dimOpacity: crossFilterDimOpacity() } : undefined
+	);
+	const sandboxCrossFilter = $derived(
+		crossFilter.active
+			? {
+					canSelect: crossFilter.canSelect,
+					columns: props.cross_filter_columns ?? [],
+					selected: selectedRows ? [...selectedRows] : null,
+					dimOpacity: crossFilterDimOpacity()
+				}
+			: undefined
+	);
 
 	const keepStable = stableQueries<SQLQueryConfig>();
 	const queries = $derived(
@@ -186,6 +247,20 @@
 	const columns = $derived(query.result?.columns ?? []);
 	const columnNames = $derived(columns.map((column) => column.name));
 
+	// The sandboxed path reports the same gap from inside the iframe, where its option is built.
+	const highlightGap = $derived(
+		!isJs && crossFilter.canSelect
+			? crossFilterHighlightGap(resolvedConfig, columnNames)
+			: undefined
+	);
+	// Re-reported after every body change, since the reset above empties the feed.
+	$effect(() => {
+		void props.config;
+		if (!highlightGap) return;
+		logger.warn(highlightGap);
+		errorSource?.report({ level: 'warn', source: 'script', message: highlightGap });
+	});
+
 	const loading: boolean = $derived(query.loading);
 	const isSampled = $derived(Boolean(query.samplingForced));
 
@@ -195,7 +270,8 @@
 	const elevatedTooltipCss = getElevatedChartTooltipCss();
 	const options = $derived<EChartsOption>(
 		buildCustomEchartOptions(resolvedConfig, rows, columnNames, {
-			hostTooltipExtraCssText: elevatedTooltipCss
+			hostTooltipExtraCssText: elevatedTooltipCss,
+			crossFilterHighlight
 		})
 	);
 
@@ -226,6 +302,9 @@
 				{columns}
 				{renderer}
 				{height}
+				crossFilter={sandboxCrossFilter}
+				onCrossFilterSelect={(values, multi) => crossFilter.toggle(values, { multi })}
+				onCrossFilterClear={handleBlankClick}
 				onError={(message) => (sandboxError = message)}
 				onLog={(entry) => errorSource?.report(entry)}
 			/>
@@ -235,6 +314,8 @@
 				options={stableOptions}
 				group={props.connect_group}
 				{renderer}
+				onSeriesClick={crossFilter.canSelect ? handleSeriesClick : undefined}
+				onBlankClick={crossFilter.canSelect ? handleBlankClick : undefined}
 			/>
 		{/if}
 
@@ -248,4 +329,5 @@
 
 		<SamplingIndicator {isSampled} dataLength={rows.length} totalCount={query.count} />
 	</div>
+	<SandboxDiagnostics source={errorSource} surface={rendererContext.context} />
 </div>

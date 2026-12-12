@@ -79,7 +79,11 @@ describe('validateJsSyntax', () => {
 	it('still accepts code that uses globals without shadowing them', () => {
 		// Sanity: the regression test above should NOT be over-strict. Reading
 		// from globals or assigning under a different name must remain valid.
-		expect(validateJsSyntax('const myRows = data.filter(r => r.x > 0); return {};')).toBeUndefined();
-		expect(validateJsSyntax('return { tooltip: { valueFormatter: (v) => fmt(v, "usd0") } };')).toBeUndefined();
+		expect(
+			validateJsSyntax('const myRows = data.filter(r => r.x > 0); return {};')
+		).toBeUndefined();
+		expect(
+			validateJsSyntax('return { tooltip: { valueFormatter: (v) => fmt(v, "usd0") } };')
+		).toBeUndefined();
 	});
 });

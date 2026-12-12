@@ -185,7 +185,8 @@ bootSandbox<InitMessage>({
 			sdk?.applyState({
 				variables: typed.variables,
 				theme: typed.theme,
-				filters: typed.filters
+				filters: typed.filters,
+				crossFilter: typed.crossFilter
 			});
 			return;
 		}

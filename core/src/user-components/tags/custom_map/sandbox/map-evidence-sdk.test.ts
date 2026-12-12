@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { createMapEvidenceSdk } from './map-evidence-sdk';
 import type { SandboxHost } from '../../../sandbox/runtime-bootstrap';
 import type { InitMessage } from './sandbox-protocol';
+import { INACTIVE_CROSS_FILTER_STATE } from '../../../sandbox/cross-filter-protocol';
 
 function makeHost(): {
 	host: SandboxHost;
@@ -36,7 +37,8 @@ const INIT: InitMessage = {
 	variables: { region: 'US' },
 	theme: THEME,
 	filters: { country: 'US' },
-	printing: false
+	printing: false,
+	crossFilter: INACTIVE_CROSS_FILTER_STATE
 };
 
 describe('createMapEvidenceSdk', () => {

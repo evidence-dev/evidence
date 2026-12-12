@@ -87,6 +87,16 @@ export interface HeightMessage {
 	contentHeight: number;
 }
 
+/**
+ * Escape pressed while focus is inside the iframe. Keystrokes never cross the
+ * frame boundary, so the parent re-dispatches it on the `<iframe>` element and
+ * page-level Escape handling (clear the cross-filter selection) works as if the
+ * block were a built-in chart.
+ */
+export interface EscapeMessage {
+	type: 'escape';
+}
+
 // ---- Inbound message validators ----
 //
 // The channel between iframe and parent is a transferred MessagePort and the

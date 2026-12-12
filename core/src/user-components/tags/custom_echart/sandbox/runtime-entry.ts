@@ -23,7 +23,11 @@ import type { EChartsOption } from 'echarts';
 import { createTheme } from '../../echarts/echarts-themes';
 import { getThemeToken } from '../../../../theme/get-theme-token';
 import { withAutoXAxisLabelLayout } from '../../echarts/echarts-utils';
-import { buildCustomEchartOptions } from '../build-custom-echart-options';
+import {
+	buildCustomEchartOptions,
+	CROSS_FILTER_SELECTED_DIMENSION,
+	crossFilterHighlightGap
+} from '../build-custom-echart-options';
 import { applyFormatCodes } from '../apply-format-codes';
 import { formatValue } from '../../../formatValue';
 import { formatSettings } from '../../../format-settings';
@@ -34,6 +38,7 @@ import {
 	USER_CODE_GLOBAL_NAMES,
 	type InitMessage,
 	type ParentToSandboxMessage,
+	type SandboxCrossFilter,
 	type SandboxData,
 	type SandboxFormatSettings,
 	type SandboxMode,
@@ -61,6 +66,7 @@ let useCardColors = false;
 let renderer: 'canvas' | 'svg' = 'canvas';
 let printing = false;
 let formatSettingsValue: SandboxFormatSettings = {};
+let crossFilter: SandboxCrossFilter | undefined;
 
 // Extra vertical space granted to rotated x-axis labels; subtracted back out on
 // each layout pass so parent↔iframe height reporting converges instead of
@@ -132,14 +138,26 @@ function forPrint(option: EChartsOption): EChartsOption {
 	return opts as EChartsOption;
 }
 
+// Said once per body: the author sees clicks select and nothing fade otherwise.
+let highlightGapReportedFor: string | undefined;
+function reportHighlightGap(evaluated: Record<string, unknown>, columnNames: string[]): void {
+	if (!crossFilter?.canSelect || highlightGapReportedFor === userCode) return;
+	const gap = crossFilterHighlightGap(evaluated, columnNames);
+	if (!gap) return;
+	highlightGapReportedFor = userCode;
+	host?.postLog({ level: 'warn', source: 'script', message: gap });
+}
+
 function buildOption(): EChartsOption {
 	const evaluated = evaluateUserCode();
-	const withFormatters = applyFormatCodes(evaluated, formatSettingsValue.language);
 	const columnNames = data.columns.map((column) => column.name);
-	const withData = buildCustomEchartOptions(withFormatters, data.rows, columnNames) as Record<
-		string,
-		unknown
-	>;
+	reportHighlightGap(evaluated, columnNames);
+	const withFormatters = applyFormatCodes(evaluated, formatSettingsValue.language);
+	const withData = buildCustomEchartOptions(withFormatters, data.rows, columnNames, {
+		crossFilterHighlight: crossFilter?.selected
+			? { selected: new Set(crossFilter.selected), dimOpacity: crossFilter.dimOpacity }
+			: undefined
+	}) as Record<string, unknown>;
 
 	// Match ECharts.svelte: author-set colors win, otherwise use the theme palette.
 	if (
@@ -329,6 +347,26 @@ function initChart(): void {
 		reportHeight();
 		void signalRendered();
 	});
+	// The parent owns the cross-filter: it turns a clicked row into a selection and
+	// pushes back which rows to highlight, exactly as for a built-in chart.
+	chart.on('click', (params: echarts.ECElementEvent) => {
+		if (!crossFilter?.canSelect || params.componentType !== 'series') return;
+		const row = clickedRow(params);
+		if (!row) return;
+		const native = params.event?.event as
+			| { ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean }
+			| undefined;
+		host?.post({
+			type: 'cross-filter-select',
+			values: row,
+			multi: Boolean(native && (native.ctrlKey || native.metaKey || native.shiftKey))
+		});
+	});
+	// zrender suppresses `click` after a drag, so this only fires for a real blank click.
+	chart.getZr().on('click', (event: { target?: unknown }) => {
+		if (!event.target && crossFilter?.canSelect && crossFilter.selected)
+			host?.post({ type: 'cross-filter-clear' });
+	});
 	// Set up the ResizeObserver once — it watches the container, not the chart
 	// instance. On theme change we dispose+reinit the chart but keep the
 	// container observer alive (without this guard, every theme switch would
@@ -342,6 +380,29 @@ function initChart(): void {
 		});
 		resizeObserver.observe(container);
 	}
+}
+
+// A dataset-driven mark hands back its source row. An author-mapped item (`{ name, value }`)
+// lacks the selected columns, so it falls back to the row at the same index, which only
+// matches when the series is row-aligned.
+function clickedRow(params: echarts.ECElementEvent): Record<string, unknown> | undefined {
+	const datum = params.data;
+	const columns = crossFilter?.columns ?? [];
+	const item =
+		datum !== null && typeof datum === 'object' && !Array.isArray(datum)
+			? (datum as Record<string, unknown>)
+			: undefined;
+	const row =
+		item && columns.every((column) => column in item)
+			? item
+			: (data.rows[params.dataIndex] as Record<string, unknown> | undefined);
+	if (!row) return undefined;
+	const values: Record<string, unknown> = {};
+	for (const [key, value] of Object.entries(row)) {
+		if (key === CROSS_FILTER_SELECTED_DIMENSION) continue;
+		if (value === null || typeof value !== 'object' || value instanceof Date) values[key] = value;
+	}
+	return values;
 }
 
 /**
@@ -375,6 +436,7 @@ function applyInit(message: InitMessage): void {
 	mode = message.mode;
 	useCardColors = message.useCardColors;
 	printing = message.printing;
+	crossFilter = message.crossFilter;
 	applyFormatSettings(message.formatSettings);
 	container = document.getElementById('evidence-echart') ?? undefined;
 	// reinitChart instead of initChart because applyInit can fire more than
@@ -443,6 +505,10 @@ bootSandbox<InitMessage>({
 					chart.resize({ width: container.clientWidth, height: container.clientHeight });
 					render();
 				}
+				return;
+			case 'cross-filter':
+				crossFilter = typed.crossFilter ?? undefined;
+				render();
 				return;
 			case 'format-settings':
 				// `fmt` is re-bound on every render (evaluateUserCode), so a plain

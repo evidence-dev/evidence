@@ -16,7 +16,14 @@
  * / `onVariablesChange` callbacks. The author re-queries from their callback
  * — the parent never re-pushes rows.
  */
+import {
+	clearCoalesced,
+	coalesceAsync,
+	type CoalescedCallback
+} from '../../../sandbox/coalesce-async';
 import type { SandboxHost } from '../../../sandbox/runtime-bootstrap';
+import { createCrossFilterSdk, type EvidenceCrossFilter } from '../../../sandbox/cross-filter-sdk';
+import type { SandboxCrossFilterState } from '../../../sandbox/cross-filter-protocol';
 import {
 	HTML_QUERY_REQUEST,
 	HTML_PAGES_REQUEST,
@@ -85,8 +92,12 @@ export interface EvidenceModal {
 }
 
 export interface EvidenceApi {
-	/** Rows for a named query/SQL-file declared on the page. */
-	query(name: string): Promise<Record<string, unknown>[]>;
+	/**
+	 * Rows for a named query/SQL-file declared on the page. When cross-filtering is on,
+	 * selections made on other components narrow the rows, as they do a built-in chart's;
+	 * pass `{ crossFilter: false }` to read the query unfiltered.
+	 */
+	query(name: string, options?: { crossFilter?: boolean }): Promise<Record<string, unknown>[]>;
 	/**
 	 * Pages the current viewer can open, for building navigation. The host
 	 * applies access rules; resolves to `[]` where no page list is available.
@@ -105,7 +116,7 @@ export interface EvidenceApi {
 	readonly theme: EvidenceTheme;
 	/** Fires on theme/mode change. Returns an unsubscribe fn. */
 	onThemeChange(cb: (theme: EvidenceTheme) => void): () => void;
-	/** Fires on ANY state change (variables, filters, or theme). Returns unsubscribe. */
+	/** Fires on ANY state change (variables, filters, cross-filter selections, or theme). Returns unsubscribe. */
 	subscribe(cb: () => void): () => void;
 	/**
 	 * Fires when the block's container WIDTH changes (window/sidebar resize,
@@ -116,6 +127,12 @@ export interface EvidenceApi {
 	 */
 	onResize(cb: (size: EvidenceSize) => void): () => void;
 	filters: EvidenceFilters;
+	/**
+	 * The page cross-filter: select marks from the block (`select`, `selectRange`, `clear`)
+	 * and highlight the current selection (`isSelected`, `selections`, `subscribe`). Needs
+	 * `cross_filter=true` (or the page setting) and `cross_filter_columns=[...]` on the tag.
+	 */
+	crossFilter: EvidenceCrossFilter;
 	/** Open/close a full-page modal the parent renders over the report. */
 	modal: EvidenceModal;
 	/**
@@ -153,6 +170,7 @@ export interface EvidenceSdk {
 		variables: HtmlVariables;
 		theme: HtmlThemeSnapshot;
 		filters: HtmlFiltersSnapshot;
+		crossFilter?: SandboxCrossFilterState;
 	}): void;
 	/** Called by the runtime when the sandbox content box changes size. */
 	notifyResize(size: EvidenceSize): void;
@@ -180,7 +198,7 @@ export function createEvidenceSdk(host: SandboxHost, init: HtmlInitMessage): Evi
 	let theme: HtmlThemeSnapshot = init.theme;
 	let filters: HtmlFiltersSnapshot = init.filters;
 
-	const stateSubs = new Set<() => void>();
+	const stateSubs = new Set<CoalescedCallback<[]>>();
 	// One-time teaching warning: a variables change arriving with NO listener
 	// usually means the author copied values into constants at load time.
 	let warnedUnobservedVariables = false;
@@ -188,11 +206,15 @@ export function createEvidenceSdk(host: SandboxHost, init: HtmlInitMessage): Evi
 	const filterSubs = new Set<(f: HtmlFiltersSnapshot) => void>();
 	const variableSubs = new Set<(v: HtmlVariables) => void>();
 	const resizeSubs = new Set<(s: EvidenceSize) => void>();
+	const crossFilterSdk = createCrossFilterSdk(host, init.crossFilter);
 
 	const themeView = (): EvidenceTheme => ({ mode: theme.mode, palette: [...theme.palette] });
 
 	const evidence: EvidenceApi = {
-		async query(name: string): Promise<Record<string, unknown>[]> {
+		async query(
+			name: string,
+			options?: { crossFilter?: boolean }
+		): Promise<Record<string, unknown>[]> {
 			// Separate messages for the two failure shapes so the diagnostics
 			// feed tells the AI agent / author what they actually did wrong:
 			// `query(undefined)` (a typo or an unresolved variable) reads very
@@ -210,7 +232,10 @@ export function createEvidenceSdk(host: SandboxHost, init: HtmlInitMessage): Evi
 					'evidence.query(name): `name` must not be empty. Pass the query name, e.g. evidence.query("orders").'
 				);
 			}
-			const response = await host.request<HtmlQueryResponse>(HTML_QUERY_REQUEST, { name });
+			const response = await host.request<HtmlQueryResponse>(HTML_QUERY_REQUEST, {
+				name,
+				...(options?.crossFilter === false ? { crossFilter: false } : {})
+			});
 			return response?.rows ?? [];
 		},
 		async pages(): Promise<HtmlPageEntry[]> {
@@ -234,8 +259,12 @@ export function createEvidenceSdk(host: SandboxHost, init: HtmlInitMessage): Evi
 			return () => themeSubs.delete(cb);
 		},
 		subscribe(cb) {
-			stateSubs.add(cb);
-			return () => stateSubs.delete(cb);
+			const serial = coalesceAsync(cb);
+			stateSubs.add(serial);
+			return () => {
+				serial.cancel();
+				stateSubs.delete(serial);
+			};
 		},
 		onResize(cb) {
 			resizeSubs.add(cb);
@@ -287,6 +316,7 @@ export function createEvidenceSdk(host: SandboxHost, init: HtmlInitMessage): Evi
 				return () => filterSubs.delete(cb);
 			}
 		},
+		crossFilter: crossFilterSdk.crossFilter,
 		modal: {
 			open: (options) => {
 				// Validate eagerly (mirrors filters.set) so the author/agent gets a
@@ -331,10 +361,13 @@ export function createEvidenceSdk(host: SandboxHost, init: HtmlInitMessage): Evi
 		variables: HtmlVariables;
 		theme: HtmlThemeSnapshot;
 		filters: HtmlFiltersSnapshot;
+		crossFilter?: SandboxCrossFilterState;
 	}): void {
 		const themeChanged = themesDiffer(theme, next.theme);
 		const filtersChanged = snapshotsDiffer(filters, next.filters);
 		const variablesChanged = snapshotsDiffer(variables, next.variables);
+		// Fires `crossFilter.subscribe` itself; the generic `subscribe` below covers it too.
+		const crossFilterChanged = crossFilterSdk.applyState(next.crossFilter);
 
 		const prevVariables = variables;
 		variables = next.variables;
@@ -374,7 +407,7 @@ export function createEvidenceSdk(host: SandboxHost, init: HtmlInitMessage): Evi
 		// only when SOMETHING actually changed. A parent reconnect re-sends the
 		// init payload verbatim; without this guard every reconnect would spur a
 		// spurious re-render even though nothing moved.
-		if (themeChanged || filtersChanged || variablesChanged) {
+		if (themeChanged || filtersChanged || variablesChanged || crossFilterChanged) {
 			for (const cb of stateSubs) cb();
 		}
 	}
@@ -384,11 +417,12 @@ export function createEvidenceSdk(host: SandboxHost, init: HtmlInitMessage): Evi
 	}
 
 	function reset(): void {
-		stateSubs.clear();
+		clearCoalesced(stateSubs);
 		themeSubs.clear();
 		filterSubs.clear();
 		variableSubs.clear();
 		resizeSubs.clear();
+		crossFilterSdk.reset();
 	}
 
 	return { evidence, applyState, notifyResize, reset };

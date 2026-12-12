@@ -23,3 +23,14 @@ export const CROSS_FILTER_COLUMNS_ATTRIBUTE = {
 		affectsQuery: false
 	}
 } as const satisfies Record<string, UserComponentAttribute>;
+
+/** For components whose marks are author-drawn (html, custom_map, custom_echart): nothing can infer their dimensions. */
+export const CROSS_FILTER_SOURCE_COLUMNS_ATTRIBUTE = {
+	cross_filter_columns: {
+		type: ZodAttribute.create(z.array(z.string().min(1)).optional()),
+		required: false,
+		description:
+			'The query columns this component selects on when the author code calls `evidence.crossFilter.select(...)` (or, for custom_echart, when a mark is clicked), e.g. `["state"]`. Required for the component to make selections: unlike a built-in chart, nothing can infer which fields its marks represent. The rule for every cross-filter component: a selection on other columns filters the rows its queries return; a selection on these columns highlights its marks instead (`evidence.crossFilter.isSelected` / `isDimmed`). Does not enable cross-filtering by itself; use `cross_filter` or the page setting for that.',
+		affectsQuery: false
+	}
+} as const satisfies Record<string, UserComponentAttribute>;

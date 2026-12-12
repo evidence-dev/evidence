@@ -4,6 +4,8 @@ import {
 	type SandboxMode
 } from '../../../sandbox/protocol-base';
 
+import type { SandboxCrossFilterState } from '../../../sandbox/cross-filter-protocol';
+
 export type { SandboxMode };
 
 /**
@@ -19,8 +21,11 @@ export type { SandboxMode };
  *     mirroring the html block so a map can drive a server-side re-query.
  * v3: theme snapshot carries resolved surface colors, mirrored into
  *     `--evidence-*` CSS vars so author panels/legends match the host theme.
+ * v4: `crossFilter` state in init / state-change and the `cross-filter-*`
+ *     write-back messages behind `evidence.crossFilter`; `query` requests
+ *     accept `crossFilter: false`.
  */
-export const SANDBOX_PROTOCOL_VERSION = 3;
+export const SANDBOX_PROTOCOL_VERSION = 4;
 
 /** Per-consumer discriminator so map / echart / html sandbox traffic never crosses. */
 export const SANDBOX_MESSAGE_SOURCE = 'evidence-custom-map-sandbox';
@@ -67,15 +72,18 @@ export interface InitMessage {
 	variables: MapVariables;
 	theme: MapThemeSnapshot;
 	filters: MapFiltersSnapshot;
+	/** The block's view of the page cross-filter, for `evidence.crossFilter`. */
+	crossFilter: SandboxCrossFilterState;
 	printing: boolean;
 }
 
-/** Parent → sandbox: page state (variables / theme / filters) changed. */
+/** Parent → sandbox: page state (variables / theme / filters / cross-filter) changed. */
 export interface StateChangeMessage {
 	type: 'state-change';
 	variables: MapVariables;
 	theme: MapThemeSnapshot;
 	filters: MapFiltersSnapshot;
+	crossFilter: SandboxCrossFilterState;
 }
 
 /** Parent → sandbox: the author edited the body — tear down and re-run. */
@@ -101,6 +109,8 @@ export const MAP_QUERY_REQUEST = 'query';
 
 export interface MapQueryRequest {
 	name: string;
+	/** `false` returns the query unfiltered by the page's cross-filter selections (default: filtered). */
+	crossFilter?: boolean;
 }
 
 export interface MapQueryResponse {
