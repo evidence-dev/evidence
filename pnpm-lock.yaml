@@ -14,7 +14,7 @@ overrides:
   lodash.template: '>=4.18.1'
   minimatch: '>=11.0.8 <12'
   '@isaacs/brace-expansion': '>=5.0.1'
-  tar: '>=7.5.24 <8'
+  tar: '>=8.0.2 <9'
   axios: '>=1.20.0'
   esbuild: '>=0.28.2 <0.29'
   undici: '>=8.12.4'
@@ -35,7 +35,7 @@ overrides:
   nanoid: '>=3.3.17'
   postcss>nanoid: '>=3.3.17 <4'
   joi: '>=18.3.1'
-  thrift: '>=0.23.0'
+  thrift: '>=0.25.0'
   uuid: '>=11.1.1 <12'
   vite: '>=7.3.7 <8'
   dompurify: '>=3.5.0'
@@ -4072,8 +4072,8 @@ packages:
   text-hex@1.0.0:
     resolution: {integrity: sha512-uuVGNWzgJ4yhRaNSiubPY7OjISw4sw4E5Uv0wbjp+OzcbmVU/rsT8ujgcXJhn9ypzsgr5vlzpPqP+MBBKcGvbg==}
 
-  thrift@0.24.0:
-    resolution: {integrity: sha512-v9eU1uxWXQ8+4hESZaXlwUBB89TDBM1Q0/EBs1uTg639Zi5qONoiX6mW68NGRoVeEbe4XhmIweB3rR8UMxP1jA==}
+  thrift@0.25.0:
+    resolution: {integrity: sha512-Eaei7TIK9bBwD5wQwAU3RLs51ZIsyq0weKNv4gDNpM1XyaFPcA1AkwG/UjLmu89te4vUqWmAbn1mNGe++fkb9A==}
     engines: {node: '>= 10.18.0'}
 
   tiny-case@1.0.3:
@@ -5136,7 +5136,7 @@ snapshots:
       open: 8.4.2
       openid-client: 5.7.1
       proxy-agent: 6.5.0
-      thrift: 0.24.0
+      thrift: 0.25.0
       uuid: 11.1.1
       winston: 3.19.0
     optionalDependencies:
@@ -8530,7 +8530,7 @@ snapshots:
 
   text-hex@1.0.0: {}
 
-  thrift@0.24.0:
+  thrift@0.25.0:
     dependencies:
       browser-or-node: 1.3.0
       isomorphic-ws: 4.0.1(ws@8.23.1)
