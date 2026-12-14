@@ -1,5 +1,6 @@
 import type { UserComponentAttribute } from '../types';
 import type { Filters } from '../../Filters.svelte';
+import { WAIT_FOR_ALL_DEFAULTS, awaitsInputDefault } from '../../Filter.svelte';
 import type { SqlDialect } from '../../sql-dialect';
 import { defaultDialect, isSimpleIdentifier } from '../../sql-dialect';
 import { processDateRange } from './date-options';
@@ -151,6 +152,10 @@ export interface SQLQueryConfig {
 	// Date dimension info for comparisons
 	dateDimensionExpression?: string;
 	dateDimensionGrain?: string;
+	/** Set on an input's own queries, which must load for it to choose a default. */
+	ignoreInputDefaults?: boolean;
+	/** Hold the query: an input it filters on is still choosing its default. */
+	waitingOnInputDefault?: boolean;
 }
 
 import { buildComparisons, type ComparisonQueryConfig } from './build-comparisons';
@@ -453,6 +458,20 @@ function generateSearchSql(
 	return `(${searchConditions.join(' OR ')})`;
 }
 
+/** Whether the query must hold until an input it reads (via `filters` or `{{ }}`) chooses its default. */
+export function waitsOnInputDefault(
+	config: SQLQueryConfig,
+	filterContexts: (Filters | undefined)[] | undefined,
+	inlineQueries: InlineQueries | undefined
+): boolean {
+	if (config.waitingOnInputDefault) return true;
+	if (config.ignoreInputDefaults) return false;
+	return (
+		awaitsInputDefault(config.filterIds, filterContexts, WAIT_FOR_ALL_DEFAULTS) ||
+		!!inlineQueries?.readsInputAwaitingDefault(config.tableExpressionName, WAIT_FOR_ALL_DEFAULTS)
+	);
+}
+
 /**
  * Generates a SQL query string based on the provided configuration
  */
@@ -464,6 +483,10 @@ export function generateSQLQuery(
 	firstDayOfWeek: 'sunday' | 'monday' = 'sunday',
 	dialect: SqlDialect = defaultDialect
 ): SQLQueryResult {
+	if (waitsOnInputDefault(config, filterContexts, inlineQueries)) {
+		return { sql: '', pending: true };
+	}
+
 	// Get the actual table expression from the store if it exists
 	// Pass filter contexts for interpolation
 	let resolvedTableExpression: string;

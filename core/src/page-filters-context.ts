@@ -8,7 +8,12 @@ export const PAGE_FILTERS_CONTEXT_KEY = Symbol('PAGE_FILTERS_CONTEXT');
 
 export const createPageFiltersContext = (
 	serializedFilters: SerializedFilters = {},
-	opts?: { url?: () => URL; updateUrl?: (url: URL) => void; crossFilter?: boolean }
+	opts?: {
+		url?: () => URL;
+		updateUrl?: (url: URL) => void;
+		crossFilter?: boolean;
+		holdForInputDefaults?: boolean;
+	}
 ): Filters => {
 	// getContext only works during init, so hold the connection and read its dialect lazily.
 	const connection = getDefaultConnection();
@@ -20,7 +25,8 @@ export const createPageFiltersContext = (
 			projectSettings: getProjectSettingsContext(),
 			dialect: () => connection.dialect,
 			language: () => locale.language,
-			crossFilter: opts?.crossFilter
+			crossFilter: opts?.crossFilter,
+			holdForInputDefaults: opts?.holdForInputDefaults
 		},
 		serializedFilters
 	);

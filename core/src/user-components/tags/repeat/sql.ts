@@ -1,6 +1,7 @@
 import type { ComponentSql, ComponentSqlEnv } from '../../component-sql';
 import type { UserComponentProps } from '../../types';
 import { FILTER_PENDING, processFilterIds, type SQLQueryConfig } from '../../common/sql-options';
+import { WAIT_FOR_ALL_DEFAULTS, awaitsInputDefault } from '../../../Filter.svelte';
 import { buildRepeatQueryConfig, resolveRepeatColumnExpression } from './build-repeat-query-config';
 import type { schema } from './schema';
 
@@ -29,16 +30,22 @@ export const repeatSql: ComponentSql<RepeatSqlProps, undefined, SQLQueryConfig> 
 			return [];
 		}
 
+		const config = buildRepeatQueryConfig({
+			data,
+			column,
+			filterConditions,
+			where,
+			dialect: env.dialect
+		});
+		const waitingOnInputDefault = awaitsInputDefault(
+			filters,
+			env.filterContexts,
+			WAIT_FOR_ALL_DEFAULTS
+		);
 		return [
 			{
 				role: 'data',
-				config: buildRepeatQueryConfig({
-					data,
-					column,
-					filterConditions,
-					where,
-					dialect: env.dialect
-				})
+				config: waitingOnInputDefault ? { ...config, waitingOnInputDefault } : config
 			}
 		];
 	}

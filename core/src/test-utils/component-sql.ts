@@ -76,6 +76,8 @@ export type SqlFixtureOptions = {
 	tableColumns?: Record<string, readonly CatalogColumn[]>;
 	/** Run as the Evidence Query Engine (QEv3) would: unknown placeholders pass through. */
 	queryEngineV3?: boolean;
+	/** Queries wait for inputs still choosing a `select_first` default (the per-org rollout flag). */
+	holdForInputDefaults?: boolean;
 };
 
 export type SqlFixture = {
@@ -93,7 +95,8 @@ export function sqlFixture(options: SqlFixtureOptions = {}): SqlFixture {
 		updateUrl: undefined,
 		projectSettings: undefined,
 		dialect,
-		language: undefined
+		language: undefined,
+		holdForInputDefaults: options.holdForInputDefaults
 	} as FilterDeps;
 	const filters = new Filters(deps);
 

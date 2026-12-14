@@ -46,7 +46,8 @@ describe('IfModel', () => {
 	it('expands an inline query into the FROM clause exactly once', () => {
 		const inlineQueries = {
 			getInterpolated: (name: string) =>
-				name.trim() === 'my_query' ? '(SELECT category FROM orders)' : undefined
+				name.trim() === 'my_query' ? '(SELECT category FROM orders)' : undefined,
+			readsInputAwaitingDefault: () => false
 		} as unknown as InlineQueries;
 
 		const model = new IfModel({

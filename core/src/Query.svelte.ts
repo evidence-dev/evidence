@@ -9,7 +9,8 @@ import {
 	generateGroupingSets,
 	generateSubtotalHelperColumns,
 	quoteUntrustedIdentifierPath,
-	resolveTableExpressionName
+	resolveTableExpressionName,
+	waitsOnInputDefault
 } from './user-components/common/sql-options';
 import type { Filters } from './Filters.svelte';
 import { extract, resource, type MaybeGetter, type ResourceReturn } from 'runed';
@@ -747,6 +748,18 @@ export class Query<RowType extends AnyRowType = AnyRowType> {
 		return this.dataResource.current?.result;
 	}
 
+	/** Whether `result` was fetched for the SQL this query would run now, not an earlier version of it. */
+	get resultIsCurrent(): boolean {
+		const sql = this.dataResource.current?.sql;
+		return (
+			sql !== undefined &&
+			(sql === this.dataQuery ||
+				sql === this.samplingCheckQuery ||
+				sql === this.paginationForcedQuery ||
+				sql === this.nonPivotCheckQuery)
+		);
+	}
+
 	// Covers SQL errors returned in the result and thrown fetch failures (which leave result undefined).
 	get error(): string | null {
 		// A reference to a connection that doesn't exist is a static error — surface it before any
@@ -953,6 +966,9 @@ export class Query<RowType extends AnyRowType = AnyRowType> {
 			.map((col) => col.sqlWithAlias);
 
 		if (!dimensions.length && !pivots.length) return undefined;
+		if (waitsOnInputDefault(this.query, this.deps.filterContexts, this.deps.inlineQueries)) {
+			return undefined;
+		}
 
 		// During editing, user may temporarily have invalid template syntax
 		// (e.g. unbalanced brackets) which causes getInterpolated to throw.

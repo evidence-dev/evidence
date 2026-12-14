@@ -187,7 +187,8 @@ describe('buildRepeatQueryConfig', () => {
 		const dialect = new ClickHouseDialect();
 		const inlineQueries = {
 			getInterpolated: (name: string) =>
-				name.trim() === 'my_query' ? '(SELECT category FROM orders)' : undefined
+				name.trim() === 'my_query' ? '(SELECT category FROM orders)' : undefined,
+			readsInputAwaitingDefault: () => false
 		} as unknown as InlineQueries;
 
 		const config = buildRepeatQueryConfig({

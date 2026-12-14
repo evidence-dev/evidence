@@ -2,6 +2,7 @@ import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { extractFilterIds, interpolateQueryStrings } from '../../interpolate-query-strings';
 import { applyTranslationSqlEscapes } from '../../translations/translation-value';
 import type { Filters } from '../../Filters.svelte';
+import { awaitsInputDefault } from '../../Filter.svelte';
 import { getContext, setContext } from 'svelte';
 import { browser } from '../../shims/env';
 // posthog is only initialized in Evidence Studio; these captures no-op in the CLI.
@@ -473,6 +474,13 @@ export class InlineQueries {
 			}
 		}
 		return ids;
+	}
+
+	/** Whether the named inline query reads an input created before `before` that is still choosing its default. */
+	readsInputAwaitingDefault(name: string, before: number): boolean {
+		// `.sql` files are inlined uninterpolated, so their `{{ }}` never reads an input.
+		if (this.isSqlFile(name.trim())) return false;
+		return awaitsInputDefault(this.filterIdsOf(name), this.deps.filterContexts, before);
 	}
 
 	getRaw(name: string): string | undefined {

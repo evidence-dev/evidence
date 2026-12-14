@@ -3,6 +3,7 @@ import type { UserComponentProps } from '../../types';
 import { FILTER_PENDING, processFilterIds } from '../../common/sql-options';
 import { processDateRange } from '../../common/date-options';
 import { escapeSqlValue } from '../../../sql-dialect';
+import { WAIT_FOR_ALL_DEFAULTS, awaitsInputDefault } from '../../../Filter.svelte';
 import { buildDimensionGridQuery } from './build-dimension-grid-sql';
 import type { DimensionGridValue } from './DimensionGridFilter.svelte';
 import type { schema } from './schema';
@@ -78,6 +79,12 @@ export const dimensionGridSql: ComponentSql<DimensionGridSqlProps, DimensionGrid
 			const inputs = resolveDimensionGridSqlInputs(props, env);
 			const { filterContexts, firstDayOfWeek, now } = env;
 			if (!inputs.table || !inputs.tableExpression) return [];
+			if (
+				awaitsInputDefault(props.filters, filterContexts, WAIT_FOR_ALL_DEFAULTS) ||
+				env.inlineQueries?.readsInputAwaitingDefault(inputs.table, WAIT_FOR_ALL_DEFAULTS)
+			) {
+				return [];
+			}
 
 			// Build base WHERE clause (shared across all dimension queries)
 			const baseWhereClause = (() => {

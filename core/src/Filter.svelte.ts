@@ -5,6 +5,7 @@ import {
 import { extract, type MaybeGetter } from 'runed';
 import { untrack } from 'svelte';
 import type { SqlDialect } from './sql-dialect';
+import type { Filters } from './Filters.svelte';
 
 export type FilterOpts<T> = {
 	initialValue?: T;
@@ -13,6 +14,25 @@ export type FilterOpts<T> = {
 	serialize: (value: T | undefined) => string | undefined;
 	deserialize: (raw: string) => T | undefined;
 };
+
+let nextCreationOrder = 0;
+
+/** The `before` for a query that feeds no input: it waits on every input. */
+export const WAIT_FOR_ALL_DEFAULTS = Infinity;
+
+/** Whether `filterIds` names an input created before `before` that is still choosing its default. */
+export function awaitsInputDefault(
+	filterIds: Iterable<unknown> | undefined,
+	filterContexts: (Filters | undefined)[] | undefined,
+	before: number
+): boolean {
+	for (const entry of filterIds ?? []) {
+		if (typeof entry !== 'string') continue;
+		const filter = filterContexts?.find((filters) => filters?.has(entry))?.get(entry);
+		if (filter && filter.creationOrder < before && filter.awaitingDefault) return true;
+	}
+	return false;
+}
 
 export type SerializedFilter = {
 	init: Omit<FilterInit, 'url'>;
@@ -173,6 +193,25 @@ export abstract class Filter<Value = any> {
 
 	abstract get templateValues(): Record<string, unknown>;
 
+	#defaultSources: ReadonlyArray<() => boolean> = $state.raw([]);
+
+	/** An input waits only on inputs created before it, so waits can never form a cycle. */
+	readonly creationOrder = nextCreationOrder++;
+
+	/** True while a mounted input is choosing its default, or re-confirming its value after an input it reads changed. */
+	get awaitingDefault(): boolean {
+		return this.#defaultSources.some((source) => source());
+	}
+
+	/** Inert unless the page enables `holdForInputDefaults`. */
+	awaitDefault(source: () => boolean): () => void {
+		if (!this.deps.holdForInputDefaults) return () => {};
+		this.#defaultSources = [...this.#defaultSources, source];
+		return () => {
+			this.#defaultSources = this.#defaultSources.filter((s) => s !== source);
+		};
+	}
+
 	#value: Value | undefined = $state(undefined);
 	#lastSerialized: string | undefined;
 	#isInitializing = true;
@@ -250,6 +289,11 @@ export type FilterDeps = {
 	 * those attributes inert and the `?cross_filter=` URL parameter unread.
 	 */
 	crossFilter?: boolean;
+	/**
+	 * Whether queries reading an input wait for its `select_first` / `default_top_n` default
+	 * instead of running with it empty. Absent means no; Studio turns it on per organization.
+	 */
+	holdForInputDefaults?: boolean;
 };
 
 export type FilterClass<

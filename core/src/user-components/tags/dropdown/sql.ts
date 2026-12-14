@@ -3,6 +3,7 @@ import type { UserComponentProps } from '../../types';
 import { FILTER_PENDING, processFilterIds, type SQLQueryConfig } from '../../common/sql-options';
 import { processColumnExpression } from '../../common/sql-expression-utils';
 import { escapeSqlValue } from '../../../sql-dialect';
+import { awaitsInputDefault } from '../../../Filter.svelte';
 import type { schema } from './schema';
 
 export type DropdownSqlProps = UserComponentProps<typeof schema>;
@@ -12,6 +13,8 @@ export type DropdownSqlState = {
 	selected: string[];
 	/** The search box text; filters the options server-side. */
 	search: string;
+	/** This input's creation order: its options wait on earlier inputs still choosing a default. */
+	waitBefore?: number;
 };
 
 /** The filter value `initial_value` seeds, before any URL value or `select_first`. */
@@ -113,6 +116,13 @@ export const dropdownSql: ComponentSql<DropdownSqlProps, DropdownSqlState, SQLQu
 
 		if (!baseQueryParts || !valueColumn) return [];
 
+		const waitBefore = state.waitBefore;
+		const waitingOnInputDefault =
+			waitBefore !== undefined &&
+			(awaitsInputDefault(props.filters, env.filterContexts, waitBefore) ||
+				(!!table && !!env.inlineQueries?.readsInputAwaitingDefault(table, waitBefore)));
+		const hold = waitingOnInputDefault ? { waitingOnInputDefault } : {};
+
 		// Search is done server-side for scalability
 		let whereClause = baseQueryParts.whereClause;
 
@@ -143,7 +153,9 @@ export const dropdownSql: ComponentSql<DropdownSqlProps, DropdownSqlState, SQLQu
 					where: whereClause,
 					date_range: resolvedDateRange,
 					order: order ?? valueColumn,
-					limit: 10000
+					limit: 10000,
+					ignoreInputDefaults: true,
+					...hold
 				}
 			}
 		];
@@ -165,7 +177,9 @@ export const dropdownSql: ComponentSql<DropdownSqlProps, DropdownSqlState, SQLQu
 					where: `${baseQueryParts.whereClause} AND ${valueColumn} IN (${escapedValues})`,
 					date_range: resolvedDateRange,
 					order: order ?? valueColumn,
-					limit: 10000
+					limit: 10000,
+					ignoreInputDefaults: true,
+					...hold
 				}
 			});
 		}

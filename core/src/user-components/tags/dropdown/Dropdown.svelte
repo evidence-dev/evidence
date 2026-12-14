@@ -17,7 +17,8 @@
 	import { Badge } from '../../../shadcn/components/ui/badge';
 	import { fade, slide } from 'svelte/transition';
 	import { setDropdownContext } from './dropdown-context';
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
+	import { logger } from '../../../shims/logger';
 	import type { Option as TOption } from '../option/types';
 	import Option from '../option/Option.svelte';
 	import { parseOptionsProp } from './parse-options-prop';
@@ -43,6 +44,7 @@
 	import { browser } from '../../../shims/env';
 	import { getProjectSettingsContext } from '../../../project-settings.context';
 	import { VariableProcessor } from '../../../filter-variables/VariableProcessor';
+	import { extractFilterIds } from '../../../interpolate-query-strings';
 	import { createResolvers } from '../../common/use-variable-processing';
 	import { getLocaleContext } from '../../../locale/locale.context.svelte';
 	const { t } = getLocaleContext();
@@ -142,7 +144,11 @@
 		return Array.isArray(filter.value) ? filter.value : [filter.value];
 	});
 
-	const sqlState: DropdownSqlState = $derived({ selected: selectedValues, search });
+	const sqlState: DropdownSqlState = $derived({
+		selected: selectedValues,
+		search,
+		waitBefore: filter?.creationOrder
+	});
 	const keepStable = stableQueries<SQLQueryConfig>();
 	const queries = $derived(
 		keepStable(hasValidationErrors ? [] : dropdownSql.queries(props, env, sqlState))
@@ -364,6 +370,74 @@
 		} else if (selectFirst) {
 			filter.setDefault(multiple ? [combinedOptions[0].value] : combinedOptions[0].value);
 		}
+	});
+
+	// Must match the effect's branches: true with options in hand means the effect sets a value.
+	const choosesDefault = $derived(
+		selectFirst || (multiple === true && defaultTopN != null && defaultTopN > 0)
+	);
+	const choosingDefault = $derived(
+		choosesDefault &&
+			!filter?.value &&
+			(queryConfig?.waitingOnInputDefault || optionsQuery.dataQuery !== undefined) &&
+			!optionsQuery.error &&
+			(optionsQuery.result === undefined || combinedOptions.length > 0)
+	);
+
+	// A cascading dropdown's value is only known valid once options for the current parent values load.
+	const readsInputs = $derived(
+		(props.filters ?? []).some((entry) => typeof entry === 'string') ||
+			Object.values(props).some(
+				(value) => typeof value === 'string' && extractFilterIds(value).length > 0
+			) ||
+			(!!table && (inlineQueries?.filterIdsOf(table).size ?? 0) > 0)
+	);
+	const valueUnconfirmed = $derived.by(() => {
+		if (!readsInputs || selectedValues.length === 0) return false;
+		if (optionsQuery.error || selectedOptionsQuery.error) return false;
+		const optionsCurrent = queryConfig === undefined || optionsQuery.resultIsCurrent;
+		const selectedCurrent =
+			selectedOptionsQueryConfig === undefined || selectedOptionsQuery.resultIsCurrent;
+		if (optionsCurrent && selectedCurrent) return false;
+		const known = new Set(
+			[
+				...optionsFromProp,
+				...optionsFromChildren,
+				...(optionsCurrent ? optionsFromRows : []),
+				...(selectedCurrent ? optionsFromSelectedRows : [])
+			].map((opt) => opt.value)
+		);
+		return !selectedValues.every((value) => known.has(value));
+	});
+	// URL values on first load are trusted as before; only a value confirmed once is held when a parent changes.
+	let valueConfirmedOnce = $state(false);
+	$effect(() => {
+		if (selectedValues.length > 0 && optionsQuery.result !== undefined && !valueUnconfirmed) {
+			valueConfirmedOnce = true;
+		}
+	});
+
+	const DEFAULT_HOLD_LIMIT_MS = 30_000;
+	let defaultHoldExpired = $state(false);
+	const awaitingDefault = $derived(
+		!defaultHoldExpired && (choosingDefault || (valueConfirmedOnce && valueUnconfirmed))
+	);
+	// During setup, not in an effect, so dependents see it before their first fetch.
+	if (browser) {
+		const release = untrack(() => filter)?.awaitDefault(() => awaitingDefault);
+		onDestroy(() => release?.());
+	}
+	// Safety net for an options query that never settles.
+	$effect(() => {
+		if (!awaitingDefault) return;
+		const timeout = setTimeout(() => {
+			defaultHoldExpired = true;
+			logger.warn(
+				{ filterId: id },
+				'[dropdown] value not settled within 30s; released queries waiting on it'
+			);
+		}, DEFAULT_HOLD_LIMIT_MS);
+		return () => clearTimeout(timeout);
 	});
 
 	const unselect = (option: string) => {
