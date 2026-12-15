@@ -27,9 +27,7 @@ const referencePointLabelOptionsSchema_withoutDefaults = z
 		padding: z.number().optional(),
 		fmt: z
 			.union([
-				z.enum(FMT_OPTIONS, {
-					description: 'Format the label value. Defaults to series or axis fmt.'
-				}),
+				z.enum(FMT_OPTIONS).describe('Format the label value. Defaults to series or axis fmt.'),
 				z.string()
 			])
 			.optional(),
@@ -40,18 +38,16 @@ const referencePointLabelOptionsSchema_withoutDefaults = z
 				color: z.string().optional(),
 				radius: z.number().optional()
 			})
-			.optional()
-			.default({}),
+			.prefault({}),
 		text: z
 			.object({
 				size: z.number().optional().default(12),
 				bold: z.boolean().optional().default(false),
 				italic: z.boolean().optional().default(false)
 			})
-			.optional()
-			.default({})
+			.prefault({})
 	})
-	.default({ border: {}, text: {} })
+	.prefault({ border: {}, text: {} })
 	.transform(
 		(value) => defaultsDeep({}, value, defaultLabelOptionsByVariant[value.variant]) as typeof value
 	);
@@ -97,15 +93,14 @@ const referencePointSymbolOptionsSchema = z
 					'image://',
 					'path://'
 				]),
-				z.string({ description: 'Custom image URL' }).startsWith('image://'),
-				z.string({ description: 'Custom SVG path' }).startsWith('path://')
+				z.string().describe('Custom image URL').startsWith('image://'),
+				z.string().describe('Custom SVG path').startsWith('path://')
 			])
 			.default('circle'),
 		size: z.number().optional().default(8),
 		color: z.string().optional()
 	})
-	.optional()
-	.default({});
+	.prefault({});
 
 export const schema = {
 	render: 'reference_point',

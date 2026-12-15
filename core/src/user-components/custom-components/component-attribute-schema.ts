@@ -41,7 +41,7 @@ const attributeDeclarationSchema = z.object({
 	options: z.array(z.string()).optional().describe('Restrict the value to a fixed set of strings.')
 });
 
-export const customComponentAttributesSchema = z.record(attributeDeclarationSchema);
+export const customComponentAttributesSchema = z.record(z.string(), attributeDeclarationSchema);
 
 /**
  * Frontmatter shape of a components/*.md file. Drives the editor's
@@ -59,7 +59,7 @@ export const customComponentFrontmatterSchema = z.object({
 		.optional()
 		.describe('Typed attributes for the component — each key is an attribute name.'),
 	preview: z
-		.record(z.union([z.string(), z.number(), z.boolean(), z.null()]))
+		.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()]))
 		.optional()
 		.describe(
 			'Authoring-only fixture values, keyed by attribute name. Used ONLY when this file is rendered standalone (editing preview) — never at call sites. Give every attribute the SQL consumes a preview (or a default) so the query preview can run.'
@@ -79,6 +79,7 @@ const describedTypeLiterals = CUSTOM_COMPONENT_ATTRIBUTE_TYPES.map((t) =>
 export const customComponentFrontmatterCompletionSchema = customComponentFrontmatterSchema.extend({
 	attributes: z
 		.record(
+			z.string(),
 			attributeDeclarationSchema.extend({
 				type: z
 					.union(describedTypeLiterals)

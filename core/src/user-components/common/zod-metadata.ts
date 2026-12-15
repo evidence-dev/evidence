@@ -1,22 +1,23 @@
 /**
- * TODO replace this with the builtin Zod v4 metadata
- * We can't upgrade to Zod v4 right now because the ai-sdk packages depend on Zod v3
+ * TODO replace this with Zod's builtin metadata (`.meta()` / registries).
  */
 
-import type z from 'zod';
+import type { z } from 'zod';
 
 const METADATA = Symbol('metadata');
 
-export const setZodMetadata = <S extends z.ZodTypeAny>(
+type DefWithMetadata = { [METADATA]?: Record<string, unknown> };
+
+export const setZodMetadata = <S extends z.ZodType>(
 	schema: S,
 	metadata: Record<string, unknown>
 ): S => {
-	schema._def[METADATA] = metadata;
+	(schema._def as unknown as DefWithMetadata)[METADATA] = metadata;
 	return schema;
 };
 
 export const getZodMetadata = <M extends Record<string, unknown>>(
-	schema: z.ZodTypeAny
+	schema: z.ZodType
 ): M | undefined => {
-	return schema._def?.[METADATA];
+	return (schema._def as unknown as DefWithMetadata | undefined)?.[METADATA] as M | undefined;
 };

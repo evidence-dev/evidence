@@ -12,7 +12,7 @@ export const barOptionsAttribute = {
 	type: ZodAttribute.create(
 		z.object({
 			color: z.string().optional(),
-			opacity: z.number({ description: 'Between 0 and 1' }).min(0).max(1).optional()
+			opacity: z.number().describe('Between 0 and 1').min(0).max(1).optional()
 		})
 	),
 	affectsQuery: false

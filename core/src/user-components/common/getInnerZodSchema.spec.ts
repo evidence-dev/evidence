@@ -58,4 +58,20 @@ describe('getInnerZodSchema', () => {
 		expect(result.isOptional).toBe(true);
 		expect(result.defaultValue).toBe('hi');
 	});
+
+	it('should unwrap prefault like default', () => {
+		const inner = z.object({ a: z.number().optional() });
+		const schema = inner.prefault({});
+		const result = getInnerZodSchema(schema);
+		expect(result.schema).toBe(inner);
+		expect(result.defaultValue).toEqual({});
+		expect(result.isOptional).toBe(false);
+	});
+
+	it('should descend into the schema side of preprocess', () => {
+		const inner = z.number();
+		const schema = z.preprocess((val) => Number(val), inner);
+		const result = getInnerZodSchema(schema);
+		expect(result.schema).toBe(inner);
+	});
 });

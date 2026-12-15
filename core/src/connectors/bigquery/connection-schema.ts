@@ -1,4 +1,4 @@
-import { z } from 'zod/v4';
+import { z } from 'zod';
 import { authGroupOneOfCheck, type ConnectionFieldMeta } from '../connection-schema';
 import { notTemplatePlaceholder, PLACEHOLDER_MESSAGE } from '../connection-placeholder';
 

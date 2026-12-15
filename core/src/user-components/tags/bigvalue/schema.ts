@@ -32,11 +32,7 @@ const comparisonSchema = baseComparisonSchema
 	.extend({
 		// BigValue-specific properties (after base properties)
 		text: setZodMetadata(
-			z
-				.string({
-					description: 'Text displayed after the comparison value'
-				})
-				.optional(),
+			z.string().describe('Text displayed after the comparison value').optional(),
 			{ supportsVariables: true }
 		),
 		delta: setZodMetadata(
@@ -83,33 +79,17 @@ const sparklineSchema = z
 				.describe('The type of sparkline to display'),
 			{ supportsVariables: true }
 		),
-		color: z
-			.string({
-				description: 'Color for the sparkline'
-			})
-			.optional(),
-		x: setZodMetadata(
-			z
-				.string({
-					description: 'X column for the sparkline'
-				})
-				.optional(),
-			{ suggestionType: 'sql', supportsVariables: true }
-		),
+		color: z.string().describe('Color for the sparkline').optional(),
+		x: setZodMetadata(z.string().describe('X column for the sparkline').optional(), {
+			suggestionType: 'sql',
+			supportsVariables: true
+		}),
 		y_fmt: setZodMetadata(
-			z
-				.string({
-					description: 'Value format for the sparkline tooltips'
-				})
-				.optional(),
+			z.string().describe('Value format for the sparkline tooltips').optional(),
 			{ suggestionType: 'format', supportsVariables: true }
 		),
 		x_fmt: setZodMetadata(
-			z
-				.string({
-					description: 'Date format for the sparkline tooltips'
-				})
-				.optional(),
+			z.string().describe('Date format for the sparkline tooltips').optional(),
 			{ suggestionType: 'format', supportsVariables: true }
 		),
 		fit_to_data: setZodMetadata(
@@ -119,11 +99,7 @@ const sparklineSchema = z
 				.describe('Whether to fit the Y axis scale to the data range'),
 			{ supportsVariables: true }
 		),
-		connect_group: z
-			.string({
-				description: 'Connect group for the sparkline'
-			})
-			.optional(),
+		connect_group: z.string().describe('Connect group for the sparkline').optional(),
 		date_grain: setZodMetadata(
 			z
 				.union([

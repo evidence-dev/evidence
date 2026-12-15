@@ -62,16 +62,16 @@ export const xAxisOptionsSchema = z
 			{ supportsVariables: true }
 		),
 		min_interval: z
-			.enum(['year', 'quarter', 'month', 'week', 'day', 'hour'], {
-				description:
-					'Minimum interval between axis ticks for time-based axes. This option is a suggestion, the actual interval may differ.'
-			})
+			.enum(['year', 'quarter', 'month', 'week', 'day', 'hour'])
+			.describe(
+				'Minimum interval between axis ticks for time-based axes. This option is a suggestion, the actual interval may differ.'
+			)
 			.optional(),
 		max_interval: z
-			.enum(['year', 'quarter', 'month', 'week', 'day', 'hour'], {
-				description:
-					'Maximum interval between axis ticks for time-based axes. This option is a suggestion, the actual interval may differ.'
-			})
+			.enum(['year', 'quarter', 'month', 'week', 'day', 'hour'])
+			.describe(
+				'Maximum interval between axis ticks for time-based axes. This option is a suggestion, the actual interval may differ.'
+			)
 			.optional(),
 		interval: setZodMetadata(
 			numberVariableSchema
@@ -105,4 +105,4 @@ export const xAxisOptionsSchema = z
 			{ supportsVariables: true }
 		)
 	})
-	.default({});
+	.prefault({});

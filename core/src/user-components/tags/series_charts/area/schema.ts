@@ -12,17 +12,17 @@ export const areaOptionsAttribute = {
 	type: ZodAttribute.create(
 		z.object({
 			step: z
-				.enum(['start', 'middle', 'end'], {
-					description:
-						'Show a stepped line rather than a smooth line between points and control where the step happens (start, middle, or end)'
-				})
+				.enum(['start', 'middle', 'end'])
+				.describe(
+					'Show a stepped line rather than a smooth line between points and control where the step happens (start, middle, or end)'
+				)
 				.optional(),
 			smooth: z.boolean().optional(),
 			gradient: z
-				.boolean({
-					description:
-						'Apply a color-to-transparent gradient fill to the area, fading from the series color at the top to transparent at the bottom'
-				})
+				.boolean()
+				.describe(
+					'Apply a color-to-transparent gradient fill to the area, fading from the series color at the top to transparent at the bottom'
+				)
 				.optional()
 		})
 	)

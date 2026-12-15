@@ -170,25 +170,24 @@ const attributes = {
 				fmt: setZodMetadata(
 					z
 						.union([
-							z.enum(FMT_OPTIONS, {
-								description: 'Format the label value. Defaults to value_fmt.'
-							}),
+							z.enum(FMT_OPTIONS).describe('Format the label value. Defaults to value_fmt.'),
 							z.string()
 						])
 						.optional(),
 					{ supportsVariables: true }
 				),
-				size: z.number({ description: 'Font size in px' }).optional().default(11),
-				rotate: z.number({ description: 'Rotate each label (degrees)' }).optional().default(0),
-				color: z.string({ description: 'Change the text color of the labels' }).optional(),
+				size: z.number().describe('Font size in px').optional().default(11),
+				rotate: z.number().describe('Rotate each label (degrees)').optional().default(0),
+				color: z.string().describe('Change the text color of the labels').optional(),
 				border_color: z
-					.string({
-						description:
-							'Change the border color surrounding text labels. Defaults to white in light mode and black in dark mode.'
-					})
+					.string()
+					.describe(
+						'Change the border color surrounding text labels. Defaults to white in light mode and black in dark mode.'
+					)
 					.optional(),
 				show_overlap: z
-					.boolean({ description: 'Show labels for every area even when they overlap' })
+					.boolean()
+					.describe('Show labels for every area even when they overlap')
 					.optional()
 					.default(false)
 			})

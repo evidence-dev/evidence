@@ -47,9 +47,7 @@ const referenceLineLabelOptionsSchema = z
 		padding: z.number().optional().default(1),
 		fmt: z
 			.union([
-				z.enum(FMT_OPTIONS, {
-					description: 'Format the label value. Defaults to series or axis fmt.'
-				}),
+				z.enum(FMT_OPTIONS).describe('Format the label value. Defaults to series or axis fmt.'),
 				z.string()
 			])
 			.optional(),
@@ -61,28 +59,25 @@ const referenceLineLabelOptionsSchema = z
 				color: z.string().optional(),
 				radius: z.number().optional().default(1)
 			})
-			.optional()
-			.default({}),
+			.prefault({}),
 		text: z
 			.object({
 				size: z.number().optional().default(12),
 				bold: z.boolean().optional().default(false),
 				italic: z.boolean().optional().default(false)
 			})
-			.optional()
-			.default({})
+			.prefault({})
 	})
-	.default({ border: {}, text: {} });
+	.prefault({ border: {}, text: {} });
 
 const referenceLineLineOptionsSchema = z
 	.object({
 		color: z.string().optional(),
-		width: z.number({ description: 'Width of the line' }).positive().optional(),
+		width: z.number().describe('Width of the line').positive().optional(),
 		type: z.enum(['solid', 'dashed', 'dotted']).optional(),
-		opacity: z.number({ description: 'Between 0 and 1' }).min(0).max(1).optional()
+		opacity: z.number().describe('Between 0 and 1').min(0).max(1).optional()
 	})
-	.optional()
-	.default({});
+	.prefault({});
 
 const referenceLineSymbolOptionsSchema = z
 	.object({
@@ -100,21 +95,19 @@ const referenceLineSymbolOptionsSchema = z
 				'image://',
 				'path://'
 			]),
-			z.string({ description: 'Custom image URL' }).startsWith('image://'),
-			z.string({ description: 'Custom SVG path' }).startsWith('path://')
+			z.string().describe('Custom image URL').startsWith('image://'),
+			z.string().describe('Custom SVG path').startsWith('path://')
 		]),
 		size: z.number().optional().default(8)
 	})
-	.optional()
-	.default({ shape: 'none' });
+	.prefault({ shape: 'none' });
 
 const referenceLineSymbolsSchema = z
 	.object({
 		start: referenceLineSymbolOptionsSchema,
 		end: referenceLineSymbolOptionsSchema
 	})
-	.optional()
-	.default({ start: { shape: 'none' }, end: { shape: 'none' } });
+	.prefault({ start: { shape: 'none' }, end: { shape: 'none' } });
 
 const hasXOrYOrX1Y1X2Y2: Validator = (node) => {
 	const hasX = typeof node.attributes.x !== 'undefined';

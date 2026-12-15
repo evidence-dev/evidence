@@ -12,9 +12,9 @@ export const lineOptionsAttribute = {
 	type: ZodAttribute.create(
 		z.object({
 			color: z.string().optional(),
-			width: z.number({ description: 'Width of the line' }).positive().optional(),
+			width: z.number().describe('Width of the line').positive().optional(),
 			type: z.enum(['solid', 'dashed', 'dotted']).optional(),
-			opacity: z.number({ description: 'Between 0 and 1' }).min(0).max(1).optional(),
+			opacity: z.number().describe('Between 0 and 1').min(0).max(1).optional(),
 			markers: z
 				.object({
 					shape: z.union([
@@ -31,17 +31,17 @@ export const lineOptionsAttribute = {
 							'image://',
 							'path://'
 						]),
-						z.string({ description: 'Custom image URL' }).startsWith('image://'),
-						z.string({ description: 'Custom SVG path' }).startsWith('path://')
+						z.string().describe('Custom image URL').startsWith('image://'),
+						z.string().describe('Custom SVG path').startsWith('path://')
 					]),
 					size: z.number().optional().default(8)
 				})
 				.optional(),
 			step: z
-				.enum(['start', 'middle', 'end'], {
-					description:
-						'Show a stepped line rather than a smooth line between points and control where the step happens (start, middle, or end)'
-				})
+				.enum(['start', 'middle', 'end'])
+				.describe(
+					'Show a stepped line rather than a smooth line between points and control where the step happens (start, middle, or end)'
+				)
 				.optional(),
 			smooth: z.boolean().optional()
 		})

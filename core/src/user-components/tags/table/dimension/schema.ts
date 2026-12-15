@@ -12,46 +12,26 @@ import {
 import { DATE_GRAIN_ATTRIBUTE } from '../../../common/date-options';
 
 export const imageOptionsSchema = z.object({
-	height: z
-		.number({
-			description: 'Height of the image in pixels'
-		})
-		.optional(),
-	width: z
-		.number({
-			description: 'Width of the image in pixels'
-		})
-		.optional(),
-	alt: z
-		.string({
-			description: 'Alt text for the image'
-		})
-		.optional(),
+	height: z.number().describe('Height of the image in pixels').optional(),
+	width: z.number().describe('Width of the image in pixels').optional(),
+	alt: z.string().describe('Alt text for the image').optional(),
 	hide_label: z
-		.boolean({
-			description: 'Whether to hide the text label and show only the image'
-		})
+		.boolean()
+		.describe('Whether to hide the text label and show only the image')
 		.optional()
 		.default(false)
 });
 
 export const logoOptionsSchema = z.object({
 	size: z
-		.enum(['sm', 'base', 'lg', 'xl'], {
-			description: 'Logo size: sm, base, lg, xl'
-		})
+		.enum(['sm', 'base', 'lg', 'xl'])
+		.describe('Logo size: sm, base, lg, xl')
 		.optional()
 		.default('base'),
-	grayscale: z
-		.boolean({
-			description: 'Display logo in grayscale'
-		})
-		.optional()
-		.default(false),
+	grayscale: z.boolean().describe('Display logo in grayscale').optional().default(false),
 	hide_label: z
-		.boolean({
-			description: 'Whether to hide the text label and show only the logo'
-		})
+		.boolean()
+		.describe('Whether to hide the text label and show only the logo')
 		.optional()
 		.default(false)
 });

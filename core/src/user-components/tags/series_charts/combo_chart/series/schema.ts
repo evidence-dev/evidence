@@ -42,7 +42,7 @@ const seriesDataSources = [
  */
 export const seriesEchartsOptionsAttribute = {
 	type: ZodAttribute.create(
-		setZodMetadata(z.record(z.unknown()).optional(), {
+		setZodMetadata(z.record(z.string(), z.unknown()).optional(), {
 			blockExample: `\`\`\`
 echarts_options={
     endLabel={ show=true }
@@ -108,9 +108,8 @@ export const schema = {
 			type: ZodAttribute.create(
 				z.object({
 					position: z
-						.enum(['above', 'below', 'left', 'right', 'middle'], {
-							description: 'Position the label relative to its data point'
-						})
+						.enum(['above', 'below', 'left', 'right', 'middle'])
+						.describe('Position the label relative to its data point')
 						.transform((value) => {
 							// Convert our values to ECharts values
 							if (value === 'above') return 'top';
@@ -121,29 +120,31 @@ export const schema = {
 					fmt: setZodMetadata(
 						z
 							.union([
-								z.enum(FMT_OPTIONS, {
-									description: 'Format the label value. Defaults to series or axis fmt.'
-								}),
+								z
+									.enum(FMT_OPTIONS)
+									.describe('Format the label value. Defaults to series or axis fmt.'),
 								z.string()
 							])
 							.optional(),
 						{ supportsVariables: true }
 					),
-					size: z.number({ description: 'Font size in px' }).optional().default(11),
+					size: z.number().describe('Font size in px').optional().default(11),
 					distance: z
-						.number({ description: 'How far the label is from the data point' })
+						.number()
+						.describe('How far the label is from the data point')
 						.optional()
 						.default(5),
-					rotate: z.number({ description: 'Rotate each label (degrees)' }).optional().default(0),
-					color: z.string({ description: 'Change the text color of the labels' }).optional(),
+					rotate: z.number().describe('Rotate each label (degrees)').optional().default(0),
+					color: z.string().describe('Change the text color of the labels').optional(),
 					border_color: z
-						.string({
-							description:
-								'Change the border color surrounding text labels, defaults to chart background'
-						})
+						.string()
+						.describe(
+							'Change the border color surrounding text labels, defaults to chart background'
+						)
 						.optional(),
 					show_overlap: z
-						.boolean({ description: 'Show labels for every point even when they overlap' })
+						.boolean()
+						.describe('Show labels for every point even when they overlap')
 						.optional()
 						.default(false)
 				})

@@ -1,4 +1,4 @@
-import { z } from 'zod/v4';
+import { z } from 'zod';
 import { authGroupOneOfCheck, type ConnectionFieldMeta } from '../connection-schema';
 import { notTemplatePlaceholder, PLACEHOLDER_MESSAGE } from '../connection-placeholder';
 import { ACCOUNT_LOCATOR_MESSAGE, isValidAccountLocator } from './account-locator';
@@ -31,13 +31,17 @@ export const snowflakeBase = z.object({
 			})
 		),
 
-	user: z.string().min(1).refine(notTemplatePlaceholder, PLACEHOLDER_MESSAGE).meta(
-		meta({
-			label: 'User',
-			description: 'Snowflake login name.',
-			category: 'credential'
-		})
-	),
+	user: z
+		.string()
+		.min(1)
+		.refine(notTemplatePlaceholder, PLACEHOLDER_MESSAGE)
+		.meta(
+			meta({
+				label: 'User',
+				description: 'Snowflake login name.',
+				category: 'credential'
+			})
+		),
 
 	password: z
 		.string()
@@ -91,21 +95,29 @@ export const snowflakeBase = z.object({
 			})
 		),
 
-	warehouse: z.string().min(1).refine(notTemplatePlaceholder, PLACEHOLDER_MESSAGE).meta(
-		meta({
-			label: 'Warehouse',
-			description: 'Compute warehouse to use for queries.',
-			category: 'context'
-		})
-	),
+	warehouse: z
+		.string()
+		.min(1)
+		.refine(notTemplatePlaceholder, PLACEHOLDER_MESSAGE)
+		.meta(
+			meta({
+				label: 'Warehouse',
+				description: 'Compute warehouse to use for queries.',
+				category: 'context'
+			})
+		),
 
-	database: z.string().min(1).refine(notTemplatePlaceholder, PLACEHOLDER_MESSAGE).meta(
-		meta({
-			label: 'Database',
-			description: 'Default database.',
-			category: 'context'
-		})
-	),
+	database: z
+		.string()
+		.min(1)
+		.refine(notTemplatePlaceholder, PLACEHOLDER_MESSAGE)
+		.meta(
+			meta({
+				label: 'Database',
+				description: 'Default database.',
+				category: 'context'
+			})
+		),
 
 	role: z
 		.string()
@@ -146,8 +158,7 @@ export const snowflakeBase = z.object({
 			meta({
 				yamlKey: 'session_variables',
 				label: 'Session variables',
-				description:
-					'Evidence identity → Snowflake session variable, ALTERed per query for RLS.',
+				description: 'Evidence identity → Snowflake session variable, ALTERed per query for RLS.',
 				category: 'rls'
 			})
 		)

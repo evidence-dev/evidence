@@ -1,4 +1,4 @@
-import { z } from 'zod/v4';
+import { z } from 'zod';
 import type { ConnectionFieldMeta } from '../connection-schema';
 
 const meta = (m: ConnectionFieldMeta): ConnectionFieldMeta => m;

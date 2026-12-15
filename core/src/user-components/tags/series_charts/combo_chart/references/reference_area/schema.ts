@@ -56,18 +56,16 @@ const referenceAreaLabelOptionsSchema = z
 				color: z.string().optional(),
 				radius: z.number().optional().default(1)
 			})
-			.optional()
-			.default({}),
+			.prefault({}),
 		text: z
 			.object({
 				size: z.number().optional().default(12),
 				bold: z.boolean().optional().default(false),
 				italic: z.boolean().optional().default(false)
 			})
-			.optional()
-			.default({})
+			.prefault({})
 	})
-	.default({ border: {}, text: {} });
+	.prefault({ border: {}, text: {} });
 
 const referenceAreaAreaOptionsSchema = z
 	.object({
@@ -79,10 +77,9 @@ const referenceAreaAreaOptionsSchema = z
 				type: z.enum(['solid', 'dashed', 'dotted']).optional().default('solid'),
 				color: z.string().optional()
 			})
-			.optional()
-			.default({})
+			.prefault({})
 	})
-	.default({ border: {} });
+	.prefault({ border: {} });
 
 const hasAtLeastOneOfXMinOrXMaxOrYMinOrYMax: Validator = (node) => {
 	const hasXMin = typeof node.attributes.x_min !== 'undefined';

@@ -203,7 +203,7 @@ const attributes = {
 	},
 	echarts_options: {
 		type: ZodAttribute.create(
-			setZodMetadata(z.record(z.unknown()).optional(), {
+			setZodMetadata(z.record(z.string(), z.unknown()).optional(), {
 				blockExample: `\`\`\`
 echarts_options={
     tooltip={ position="top" }
@@ -219,7 +219,7 @@ echarts_options={
 	},
 	echarts_series_options: {
 		type: ZodAttribute.create(
-			setZodMetadata(z.record(z.unknown()).optional(), {
+			setZodMetadata(z.record(z.string(), z.unknown()).optional(), {
 				blockExample: `\`\`\`
 echarts_series_options={
     itemStyle={ borderRadius=8 }

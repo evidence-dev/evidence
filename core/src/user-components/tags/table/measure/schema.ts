@@ -51,14 +51,14 @@ export const sparklineOptionsSchema = z
 		),
 		x: setZodMetadata(
 			z
-				.string({
-					description:
-						'X-axis column (time/category column for sparkline) - required when viz type is sparkline'
-				})
+				.string()
+				.describe(
+					'X-axis column (time/category column for sparkline) - required when viz type is sparkline'
+				)
 				.optional(),
 			{ suggestionType: 'sql', supportsVariables: true }
 		),
-		color: z.string({ description: 'Color for the sparkline' }).optional(),
+		color: z.string().describe('Color for the sparkline').optional(),
 		fit_to_data: setZodMetadata(
 			booleanVariableSchema
 				.optional()
@@ -88,19 +88,15 @@ export const sparklineOptionsSchema = z
 export const deltaOptionsSchema = z
 	.object({
 		down_is_good: z
-			.boolean({
-				description:
-					"Whether a downward trend is considered positive. Defaults to the page's `down_is_good` setting."
-			})
+			.boolean()
+			.describe(
+				"Whether a downward trend is considered positive. Defaults to the page's `down_is_good` setting."
+			)
 			.optional(),
-		show_symbol: z
-			.boolean({ description: 'Whether to show the delta symbol' })
-			.optional()
-			.default(true),
+		show_symbol: z.boolean().describe('Whether to show the delta symbol').optional().default(true),
 		symbol_position: z
-			.enum(['left', 'right'], {
-				description: 'Position of the delta symbol relative to the value'
-			})
+			.enum(['left', 'right'])
+			.describe('Position of the delta symbol relative to the value')
 			.optional()
 			.default('right'),
 		neutral_range: z
@@ -117,27 +113,25 @@ export const deltaOptionsSchema = z
 export const barOptionsSchema = z
 	.object({
 		bar_color: z
-			.string({
-				description: 'Custom color for positive values. If not specified, uses default blue.'
-			})
+			.string()
+			.describe('Custom color for positive values. If not specified, uses default blue.')
 			.optional(),
 		bar_color_negative: z
-			.string({
-				description:
-					'Custom color for negative values. If not specified, uses bar_color if set, otherwise default red.'
-			})
+			.string()
+			.describe(
+				'Custom color for negative values. If not specified, uses bar_color if set, otherwise default red.'
+			)
 			.optional(),
 		hide_labels: z
-			.boolean({
-				description: 'When true, hides the text values and shows only the bar visualization.'
-			})
+			.boolean()
+			.describe('When true, hides the text values and shows only the bar visualization.')
 			.optional()
 			.default(false),
 		fit_to_data: z
-			.boolean({
-				description:
-					'When true, scales bars to the data range instead of including zero. This makes bars use the full available width when all values are far from zero.'
-			})
+			.boolean()
+			.describe(
+				'When true, scales bars to the data range instead of including zero. This makes bars use the full available width when all values are far from zero.'
+			)
 			.optional()
 			.default(false)
 	})
@@ -146,59 +140,58 @@ export const barOptionsSchema = z
 export const colorOptionsSchema = z
 	.object({
 		color_scale: z
-			.array(z.string(), {
-				description:
-					'Custom color scale for type="color". Must be an array of colors (e.g., ["#ff0000", "#00ff00", "#0000ff"]).'
-			})
+			.array(z.string())
+			.describe(
+				'Custom color scale for type="color". Must be an array of colors (e.g., ["#ff0000", "#00ff00", "#0000ff"]).'
+			)
 			.optional(),
 		color_stops: z
 			.array(
 				z.object({
-					value: z.number({ description: 'Data value to pin this color to' }),
-					color: z.string({ description: 'Color for this value (hex, rgb, or named color)' })
-				}),
-				{
-					description:
-						'Pin specific data values to specific colors for viz="color". Values beyond the first/last stop are clamped to the end colors. Takes precedence over color_scale.'
-				}
+					value: z.number().describe('Data value to pin this color to'),
+					color: z.string().describe('Color for this value (hex, rgb, or named color)')
+				})
+			)
+			.describe(
+				'Pin specific data values to specific colors for viz="color". Values beyond the first/last stop are clamped to the end colors. Takes precedence over color_scale.'
 			)
 			.optional(),
 		conditional_colors: z
-			.string({
-				description:
-					"SQL expression that returns color values for each row. When specified, bypasses color_scale and uses explicit colors (e.g., \"case when sum(sales) > 1000 then '#22c55e' else '#ef4444' end\")."
-			})
+			.string()
+			.describe(
+				"SQL expression that returns color values for each row. When specified, bypasses color_scale and uses explicit colors (e.g., \"case when sum(sales) > 1000 then '#22c55e' else '#ef4444' end\")."
+			)
 			.optional(),
 		scale_column: z
-			.string({
-				description:
-					'Column or SQL expression to use for color scale calculations when type="color". Supports: simple columns (e.g., "sc"), aggregated columns (e.g., "sum(sc)"), or expressions (e.g., "case when sales > 100 then 1 else 0 end"). If not specified, the measure column itself is used for scaling.'
-			})
+			.string()
+			.describe(
+				'Column or SQL expression to use for color scale calculations when type="color". Supports: simple columns (e.g., "sc"), aggregated columns (e.g., "sum(sc)"), or expressions (e.g., "case when sales > 100 then 1 else 0 end"). If not specified, the measure column itself is used for scaling.'
+			)
 			.optional(),
 		scale_mode: z
-			.enum(['individual', 'shared'], {
-				description:
-					'How to calculate min/max for color and bar visualizations. "individual" calculates range per column (default), "shared" calculates range across all related columns.'
-			})
+			.enum(['individual', 'shared'])
+			.describe(
+				'How to calculate min/max for color and bar visualizations. "individual" calculates range per column (default), "shared" calculates range across all related columns.'
+			)
 			.optional()
 			.default('individual'),
 		min: z
-			.number({
-				description:
-					'Lower bound for the color scale. Values below this clamp to the first color in the scale. Defaults to the minimum value in the column.'
-			})
+			.number()
+			.describe(
+				'Lower bound for the color scale. Values below this clamp to the first color in the scale. Defaults to the minimum value in the column.'
+			)
 			.optional(),
 		max: z
-			.number({
-				description:
-					'Upper bound for the color scale. Values above this clamp to the last color in the scale. Defaults to the maximum value in the column.'
-			})
+			.number()
+			.describe(
+				'Upper bound for the color scale. Values above this clamp to the last color in the scale. Defaults to the maximum value in the column.'
+			)
 			.optional(),
 		midpoint: z
-			.number({
-				description:
-					'Anchor a specific value (typically 0) at the middle of a diverging color scale. Requires a color_scale with 3 or more colors.'
-			})
+			.number()
+			.describe(
+				'Anchor a specific value (typically 0) at the middle of a diverging color scale. Requires a color_scale with 3 or more colors.'
+			)
 			.optional()
 	})
 	.optional();

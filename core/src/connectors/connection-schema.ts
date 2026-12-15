@@ -1,4 +1,4 @@
-import type { z } from 'zod/v4';
+import type { z } from 'zod';
 import {
 	snowflakeBase,
 	snowflakeConnectionSchema,
@@ -71,7 +71,7 @@ export type ConnectionFieldMeta = {
 	authGroup?: string;
 };
 
-declare module 'zod/v4' {
+declare module 'zod' {
 	interface GlobalMeta extends Partial<ConnectionFieldMeta> {}
 }
 

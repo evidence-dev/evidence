@@ -106,7 +106,7 @@ const yAxisOptionsSchema = z
 			{ supportsVariables: true }
 		)
 	})
-	.default({});
+	.prefault({});
 
 const xAxisOptionsSchema = z
 	.object({
@@ -131,7 +131,7 @@ const xAxisOptionsSchema = z
 			{ supportsVariables: true }
 		)
 	})
-	.default({});
+	.prefault({});
 
 /**
  * Pre-summarized rows render in query order, and SQL does not promise one

@@ -8,49 +8,46 @@ type Meta<M extends Record<string, unknown>> = {
 };
 
 type GetInnerZodSchemaReturnValue<M extends Record<string, unknown>> = {
-	schema: z.ZodTypeAny;
+	schema: z.ZodType;
 } & Meta<M>;
 
 const _getInnerZodSchema = <M extends Record<string, unknown>>(
-	schema: z.ZodTypeAny,
+	schema: z.ZodType,
 	meta: Meta<M>
 ): GetInnerZodSchemaReturnValue<M> => {
 	const metadata = getZodMetadata<M>(schema);
+	const mergedMetadata = { ...meta.metadata, ...metadata } as M;
 	if (schema instanceof z.ZodOptional) {
-		return _getInnerZodSchema(schema._def.innerType, {
+		return _getInnerZodSchema(schema.def.innerType as z.ZodType, {
 			...meta,
 			isOptional: true,
-			metadata: {
-				...meta.metadata,
-				...metadata
-			}
+			metadata: mergedMetadata
 		});
 	}
-	if (schema instanceof z.ZodDefault) {
-		const defaultValue = schema._def.defaultValue();
-		return _getInnerZodSchema(schema._def.innerType, {
+	// `.prefault()` is a default parsed through the inner schema, so treat it like ZodDefault.
+	if (schema instanceof z.ZodDefault || schema instanceof z.ZodPrefault) {
+		// Accept a default given as a value or as a thunk.
+		const raw: unknown = schema.def.defaultValue;
+		const defaultValue = typeof raw === 'function' ? (raw as () => unknown)() : raw;
+		return _getInnerZodSchema(schema.def.innerType as z.ZodType, {
 			...meta,
 			defaultValue,
-			metadata: {
-				...meta.metadata,
-				...metadata
-			}
+			metadata: mergedMetadata
 		});
 	}
-	if (schema instanceof z.ZodEffects) {
-		return _getInnerZodSchema(schema._def.schema, {
+	// `.transform()` is pipe(schema, transform); `z.preprocess()` is pipe(transform, schema).
+	if (schema instanceof z.ZodPipe) {
+		const inner = schema.def.out instanceof z.ZodTransform ? schema.def.in : schema.def.out;
+		return _getInnerZodSchema(inner as z.ZodType, {
 			...meta,
-			metadata: {
-				...meta.metadata,
-				...metadata
-			}
+			metadata: mergedMetadata
 		});
 	}
 	return { schema, ...meta };
 };
 
 export const getInnerZodSchema = <M extends Record<string, unknown>>(
-	schema: z.ZodTypeAny
+	schema: z.ZodType
 ): GetInnerZodSchemaReturnValue<M> => {
 	return _getInnerZodSchema<M>(schema, {
 		isOptional: false,

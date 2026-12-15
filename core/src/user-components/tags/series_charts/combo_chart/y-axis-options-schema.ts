@@ -10,10 +10,10 @@ export const yAxisOptionsSchema = z
 	.object({
 		title: setZodMetadata(z.string().optional(), { supportsVariables: true }),
 		title_position: z
-			.enum(['top', 'side'], {
-				description:
-					'Position of the axis title. "top" places it horizontally at the top, "side" places it vertically along the axis. Defaults to "side" for 100% stacked charts, "top" otherwise.'
-			})
+			.enum(['top', 'side'])
+			.describe(
+				'Position of the axis title. "top" places it horizontally at the top, "side" places it vertically along the axis. Defaults to "side" for 100% stacked charts, "top" otherwise.'
+			)
 			.optional(),
 		ticks: setZodMetadata(booleanVariableSchema.optional().default(false), {
 			supportsVariables: true
@@ -64,4 +64,4 @@ export const yAxisOptionsSchema = z
 			{ supportsVariables: true }
 		)
 	})
-	.default({});
+	.prefault({});

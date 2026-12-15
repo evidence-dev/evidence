@@ -16,43 +16,43 @@ import { containsVariableSyntax, type Validator } from '../validators/types';
 export const tooltipFieldSchema = z.object({
 	value: setZodMetadata(
 		z
-			.string({
-				description:
-					'SQL expression to include in the tooltip (e.g., "sum(share)"). Must be an aggregate or a GROUP BY–safe column.'
-			})
+			.string()
+			.describe(
+				'SQL expression to include in the tooltip (e.g., "sum(share)"). Must be an aggregate or a GROUP BY–safe column.'
+			)
 			.min(1, { message: 'tooltip field "value" is required' }),
 		{ suggestionType: 'sql', supportsVariables: true }
 	),
 	label: setZodMetadata(
 		z
-			.string({
-				description:
-					'Label shown to the left of the value. Defaults to a title-cased version of the SQL expression.'
-			})
+			.string()
+			.describe(
+				'Label shown to the left of the value. Defaults to a title-cased version of the SQL expression.'
+			)
 			.optional(),
 		{ supportsVariables: true }
 	),
 	fmt: setZodMetadata(
 		z
-			.string({
-				description:
-					'Format code applied to the value. Accepts built-in codes (e.g., "usd", "pct1", "num0") or Excel-style custom formats. Common patterns: `"+#,##0;-#,##0"` to always show a sign, `"$#,##0.00;($#,##0.00)"` for accounting-style negatives, `"pct1"` for signed percentages when combined with `color_by_sign`. Defaults to "num". See [Value Formatting](/core-concepts/value-formatting).'
-			})
+			.string()
+			.describe(
+				'Format code applied to the value. Accepts built-in codes (e.g., "usd", "pct1", "num0") or Excel-style custom formats. Common patterns: `"+#,##0;-#,##0"` to always show a sign, `"$#,##0.00;($#,##0.00)"` for accounting-style negatives, `"pct1"` for signed percentages when combined with `color_by_sign`. Defaults to "num". See [Value Formatting](/core-concepts/value-formatting).'
+			)
 			.optional(),
 		{ suggestionType: 'format', supportsVariables: true }
 	),
 	color_by_sign: z
-		.boolean({
-			description:
-				"Colour the value green when ≥ 0 and red when < 0. Uses the theme's positive/negative tokens so it stays consistent with `delta` and `benchmark_comparison`."
-		})
+		.boolean()
+		.describe(
+			"Colour the value green when ≥ 0 and red when < 0. Uses the theme's positive/negative tokens so it stays consistent with `delta` and `benchmark_comparison`."
+		)
 		.optional()
 		.default(false),
 	down_is_good: z
-		.boolean({
-			description:
-				'Flip the sign colouring so negatives are green and positives are red. Only takes effect when `color_by_sign` is true.'
-		})
+		.boolean()
+		.describe(
+			'Flip the sign colouring so negatives are green and positives are red. Only takes effect when `color_by_sign` is true.'
+		)
 		.optional()
 		.default(false)
 });

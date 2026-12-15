@@ -190,14 +190,11 @@ const ISO_639_1 = [
 export { ISO_639_1 };
 
 export const languageCodeSchema = z.enum(ISO_639_1, {
-	errorMap: (issue) => {
-		if (issue.code === 'invalid_enum_value') {
-			return {
-				message:
-					'is not a valid language code (use ISO 639-1 codes https://en.wikipedia.org/wiki/List_of_ISO_639_language_codes)'
-			};
+	error: (issue) => {
+		if (issue.code === 'invalid_value') {
+			return 'is not a valid language code (use ISO 639-1 codes https://en.wikipedia.org/wiki/List_of_ISO_639_language_codes)';
 		}
-		return { message: issue.message ?? 'invalid' };
+		return issue.message ?? 'invalid';
 	}
 });
 
@@ -207,16 +204,27 @@ type TranslationValue_Input =
 	| { [key: string]: TranslationValue_Input };
 
 type TranslationValue = string | { [key: string]: TranslationValue };
-const translationValueSchema: z.ZodType<TranslationValue, z.ZodTypeDef, TranslationValue_Input> =
-	z.lazy(() =>
-		z.union([
-			z.union([z.string(), z.number(), z.boolean()]).transform((val) => val.toString()),
-			z.record(z.string(), translationValueSchema)
-		])
-	);
+const translationValueSchema: z.ZodType<TranslationValue, TranslationValue_Input> = z.lazy(() =>
+	z.union([
+		z.union([z.string(), z.number(), z.boolean()]).transform((val) => val.toString()),
+		z.record(z.string(), translationValueSchema)
+	])
+);
 
 export const translationMapSchema = z.record(z.string(), translationValueSchema);
-export const translationsYamlSchema = z.record(languageCodeSchema, translationMapSchema);
+// Zod v4 reports unknown keys of an enum-keyed record as a generic
+// `Unrecognized key "…"` issue, dropping the language-code error above. Validate
+// keys explicitly so users keep the per-key ISO 639-1 message from Zod v3.
+export const translationsYamlSchema = z
+	.record(z.string(), translationMapSchema)
+	.superRefine((value, ctx) => {
+		for (const key of Object.keys(value)) {
+			const result = languageCodeSchema.safeParse(key);
+			if (!result.success) {
+				ctx.addIssue({ code: 'custom', path: [key], message: result.error.issues[0].message });
+			}
+		}
+	});
 
 export type TranslationMap = z.infer<typeof translationMapSchema>;
 // Map of language codes to their translation maps: { en: { greeting: "Hello" }, es: { greeting: "Hola" } }

@@ -150,7 +150,7 @@ export class ZodAttribute implements CustomAttributeTypeInterface {
 		const { error } = this.schema.safeParse(value);
 		if (!error) return [];
 
-		return error.errors.map((error) => ({
+		return error.issues.map((error) => ({
 			id: error.code,
 			level: 'error',
 			message: error.path.length
@@ -170,7 +170,7 @@ export class ZodAttribute implements CustomAttributeTypeInterface {
 				return inner.defaultValue as Scalar;
 			}
 		}
-		return data;
+		return data as Scalar;
 	}
 }
 

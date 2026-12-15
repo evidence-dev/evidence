@@ -13,7 +13,7 @@ import { pageDownloadsSchema } from '../../config/page-frontmatter-schema';
 export const pageSettingsSchema = z
 	.object({
 		chart_color_palette: z.string().nullable().optional(),
-		chart_series_colors: z.record(z.string()).nullable().optional(),
+		chart_series_colors: z.record(z.string(), z.string()).nullable().optional(),
 		cards: z.boolean().optional(),
 		page_width: z.enum(['article', 'full']).optional(),
 		table_of_contents: z.boolean().optional(),

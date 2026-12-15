@@ -12,10 +12,11 @@ export const COMPARISON_VALUES = ['prior year', 'prior period', 'target', 'bench
  */
 export const compareVsSchema = z
 	.union([
-		z.enum(COMPARISON_VALUES, {
-			description:
+		z
+			.enum(COMPARISON_VALUES)
+			.describe(
 				'Type of comparison to perform. Options: prior year (same period last year), prior period (previous period of same duration), target (compare against a target value), benchmark (compare against group average/aggregate)'
-		}),
+			),
 		z.string().regex(/^\{\{[^}]+\}\}$/, {
 			message: 'Must be a valid comparison value or variable syntax ({{ ... }})'
 		})
@@ -28,50 +29,50 @@ export const compareVsSchema = z
  */
 export const benchmarkConfigSchema = setZodMetadata(
 	z.object({
-		agg: z.enum(['avg', 'median', 'min', 'max', 'sum', 'count', 'count_distinct'], {
-			description:
+		agg: z
+			.enum(['avg', 'median', 'min', 'max', 'sum', 'count', 'count_distinct'])
+			.describe(
 				'Aggregation function to apply across benchmark group. Options: avg (average), median, min, max, sum, count, count_distinct'
-		}),
+			),
 		subject: setZodMetadata(
 			z
-				.string({
-					description:
-						'Column or expression that defines individual entities in the benchmark (e.g., "store_name", "customer_id"). Required for single-value components.'
-				})
+				.string()
+				.describe(
+					'Column or expression that defines individual entities in the benchmark (e.g., "store_name", "customer_id"). Required for single-value components.'
+				)
 				.optional(),
 			{ suggestionType: 'sql' }
 		),
 		value: setZodMetadata(
 			z
-				.string({
-					description:
-						'Optional column or expression to use for benchmark calculation. If not specified, uses the main value column. Useful if you have a pre-aggregated benchmark table for RLS reasons.'
-				})
+				.string()
+				.describe(
+					'Optional column or expression to use for benchmark calculation. If not specified, uses the main value column. Useful if you have a pre-aggregated benchmark table for RLS reasons.'
+				)
 				.optional(),
 			{ suggestionType: 'sql' }
 		),
 		within: setZodMetadata(
 			z
-				.array(z.string().min(1, { message: 'Within dimension cannot be an empty string' }), {
-					description:
-						'Dimension columns to group the benchmark by (e.g., ["region"]). Leave empty for dataset-wide benchmark.'
-				})
+				.array(z.string().min(1, { message: 'Within dimension cannot be an empty string' }))
+				.describe(
+					'Dimension columns to group the benchmark by (e.g., ["region"]). Leave empty for dataset-wide benchmark.'
+				)
 				.optional(),
 			{ suggestionType: 'column' }
 		),
 		where: setZodMetadata(
 			z
-				.string({
-					description: 'SQL WHERE clause to filter which entities are included in the benchmark'
-				})
+				.string()
+				.describe('SQL WHERE clause to filter which entities are included in the benchmark')
 				.optional(),
 			{ suggestionType: 'sql' }
 		),
 		exclude_self: z
-			.boolean({
-				description:
-					'Exclude the current row from its own benchmark calculation (table context only). Default: false'
-			})
+			.boolean()
+			.describe(
+				'Exclude the current row from its own benchmark calculation (table context only). Default: false'
+			)
 			.optional()
 			.default(false)
 	}),
@@ -115,10 +116,10 @@ export const baseComparisonSchema = z.object({
 	// 3. target - for target comparisons
 	target: setZodMetadata(
 		z
-			.string({
-				description:
-					'Target value for target comparison. Can be a column name, aggregation (e.g., "sum(target_sales)"), or literal value.'
-			})
+			.string()
+			.describe(
+				'Target value for target comparison. Can be a column name, aggregation (e.g., "sum(target_sales)"), or literal value.'
+			)
 			.optional(),
 		{ suggestionType: 'sql', supportsVariables: true }
 	),
@@ -134,20 +135,12 @@ export const baseComparisonSchema = z.object({
 	),
 	// 6. pct_fmt - format for percentage display
 	pct_fmt: setZodMetadata(
-		z
-			.string({
-				description: 'Format code for percentage values in comparison tooltips'
-			})
-			.optional(),
+		z.string().describe('Format code for percentage values in comparison tooltips').optional(),
 		{ suggestionType: 'format', supportsVariables: true }
 	),
 	// 7. abs_fmt - format for absolute display
 	abs_fmt: setZodMetadata(
-		z
-			.string({
-				description: 'Format code for absolute values in comparison tooltips'
-			})
-			.optional(),
+		z.string().describe('Format code for absolute values in comparison tooltips').optional(),
 		{ suggestionType: 'format', supportsVariables: true }
 	)
 });

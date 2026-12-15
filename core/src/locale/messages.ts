@@ -24,10 +24,10 @@ export function hasMessage(key: string): key is MessageKey {
 /** Signature of `LocaleContext.t`, for helpers that take it as an argument. */
 export type Translate = (key: TranslationKey, vars?: MessageVars) => string;
 
-// Bundled resources make `init` synchronous, which `LocaleContext` relies on.
+// With bundled resources and `initAsync: false`, `init` finishes synchronously, so its promise isn't awaited.
 export function createTranslator(language: string, messages: Messages): Translate {
 	const i18n = createInstance();
-	i18n.init({
+	void i18n.init({
 		lng: language,
 		fallbackLng: 'en',
 		resources: {
@@ -37,8 +37,7 @@ export function createTranslator(language: string, messages: Messages): Translat
 		// Keys are flat (`table.rows_range`), not nested objects.
 		keySeparator: false,
 		nsSeparator: false,
-		initImmediate: false,
-		showSupportNotice: false,
+		initAsync: false,
 		interpolation: { escapeValue: false }
 	});
 	return (key, vars) => String(i18n.t(key, vars));

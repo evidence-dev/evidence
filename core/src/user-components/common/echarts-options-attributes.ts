@@ -20,7 +20,7 @@ import { z } from 'zod';
 export const ECHARTS_OPTIONS_ATTRIBUTE = {
 	echarts_options: {
 		type: ZodAttribute.create(
-			setZodMetadata(z.record(z.unknown()).optional(), {
+			setZodMetadata(z.record(z.string(), z.unknown()).optional(), {
 				blockExample: `\`\`\`
 echarts_options={
     tooltip={ position="top" }
@@ -39,7 +39,7 @@ echarts_options={
 export const ECHARTS_SERIES_OPTIONS_ATTRIBUTE = {
 	echarts_series_options: {
 		type: ZodAttribute.create(
-			setZodMetadata(z.record(z.unknown()).optional(), {
+			setZodMetadata(z.record(z.string(), z.unknown()).optional(), {
 				blockExample: `\`\`\`
 echarts_series_options={
     itemStyle={ borderRadius=8 }

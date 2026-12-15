@@ -1,4 +1,4 @@
-import { z } from 'zod/v4';
+import { z } from 'zod';
 import { authGroupOneOfCheck, type ConnectionFieldMeta } from '../connection-schema';
 
 const meta = (m: ConnectionFieldMeta): ConnectionFieldMeta => m;
@@ -6,21 +6,27 @@ const meta = (m: ConnectionFieldMeta): ConnectionFieldMeta => m;
 export const fabricBase = z.object({
 	type: z.literal('fabric'),
 
-	tenantId: z.string().min(1).meta(
-		meta({
-			label: 'Tenant ID',
-			description: 'Azure Entra (Active Directory) tenant ID that owns the service principal.',
-			category: 'credential'
-		})
-	),
+	tenantId: z
+		.string()
+		.min(1)
+		.meta(
+			meta({
+				label: 'Tenant ID',
+				description: 'Azure Entra (Active Directory) tenant ID that owns the service principal.',
+				category: 'credential'
+			})
+		),
 
-	clientId: z.string().min(1).meta(
-		meta({
-			label: 'Client ID',
-			description: 'Application (client) ID of the Entra service principal used to authenticate.',
-			category: 'credential'
-		})
-	),
+	clientId: z
+		.string()
+		.min(1)
+		.meta(
+			meta({
+				label: 'Client ID',
+				description: 'Application (client) ID of the Entra service principal used to authenticate.',
+				category: 'credential'
+			})
+		),
 
 	clientSecret: z
 		.string()
@@ -60,13 +66,16 @@ export const fabricBase = z.object({
 			})
 		),
 
-	database: z.string().min(1).meta(
-		meta({
-			label: 'Database',
-			description: 'Warehouse or Lakehouse SQL analytics endpoint name to query.',
-			category: 'context'
-		})
-	),
+	database: z
+		.string()
+		.min(1)
+		.meta(
+			meta({
+				label: 'Database',
+				description: 'Warehouse or Lakehouse SQL analytics endpoint name to query.',
+				category: 'context'
+			})
+		),
 
 	defaultSchema: z
 		.string()
