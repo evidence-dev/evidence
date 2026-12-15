@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { formatValue } from '../../formatValue';
 import {
 	applyExplicitOrder,
 	buildBreakdownSteps,
@@ -7,6 +8,7 @@ import {
 	formatStepLabel,
 	getPresentKinds,
 	getWaterfallExtent,
+	getWaterfallFormatRange,
 	isTotalMarker,
 	periodKey,
 	type WaterfallStep
@@ -528,6 +530,41 @@ describe('getWaterfallExtent', () => {
 	it('is a zero extent for no steps', () => {
 		expect(getWaterfallExtent([])).toEqual({ min: 0, max: 0 });
 		expect(getWaterfallExtent([], { includeZero: false })).toEqual({ min: 0, max: 0 });
+	});
+});
+
+describe('getWaterfallFormatRange', () => {
+	it('sizes fit-to-data labels by the visible span, not the distance from zero', () => {
+		const steps = buildWaterfallSteps(
+			[
+				{ step: 'Opening', amount: 1_204_300 },
+				{ step: 'Sales', amount: 8_200 },
+				{ step: 'Refunds', amount: -3_100 }
+			],
+			{
+				xColumn: 'step',
+				yColumn: 'amount',
+				totals: ['Opening'],
+				appendTotal: true,
+				totalLabel: 'Closing'
+			}
+		);
+		const range = getWaterfallFormatRange(steps, { includeZero: false });
+		const labels = steps.map((step) =>
+			formatStepLabel(step, (value) => formatValue(value, 'usd', String(value), range))
+		);
+		expect(labels).toEqual(['$1,204k', '+$8k', '-$3k', '$1,209k']);
+	});
+
+	it('falls back to the magnitude when the extent has no span', () => {
+		const steps = buildWaterfallSteps([{ step: 'Only', amount: -5_000 }], {
+			xColumn: 'step',
+			yColumn: 'amount',
+			totals: ['Only'],
+			appendTotal: false,
+			totalLabel: 'Total'
+		});
+		expect(getWaterfallFormatRange(steps, { includeZero: false })).toEqual({ min: 0, max: 5_000 });
 	});
 });
 

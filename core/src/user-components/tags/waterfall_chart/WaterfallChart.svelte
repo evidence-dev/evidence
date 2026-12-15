@@ -48,6 +48,7 @@
 		formatStepLabel,
 		getPresentKinds,
 		getWaterfallExtent,
+		getWaterfallFormatRange,
 		type WaterfallBarKind,
 		type WaterfallStep
 	} from './waterfall-data';
@@ -324,11 +325,7 @@
 
 	// === VALUE FORMATTING ===
 	// One range for axis, labels and tooltip; sized by the visible span so fit_to_data ticks stay distinct.
-	const yRange = $derived.by(() => {
-		const { min, max } = getWaterfallExtent(steps, { includeZero: !fitToData });
-		const span = max - min;
-		return { min, max: span > 0 ? span : Math.abs(max) };
-	});
+	const yRange = $derived(getWaterfallFormatRange(steps, { includeZero: !fitToData }));
 	const formatY = (value: number): string => formatValue(value, y_fmt, String(value), yRange);
 	const labelTexts = $derived(steps.map((step) => formatStepLabel(step, formatY)));
 	const labelFont = $derived(
