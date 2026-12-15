@@ -32,11 +32,18 @@ export const postgresBase = z.object({
 			})
 		),
 
+	// Accepts a number or a numeric string: `${VAR}` interpolation in
+	// connection.yaml always yields strings, so `port: ${PG_PORT}` must parse.
 	port: z
-		.number()
-		.int()
-		.min(1)
-		.max(65535)
+		.union([
+			z.number(),
+			z
+				.string()
+				.trim()
+				.regex(/^\d+$/, { message: 'should be a whole number, e.g. 5432.' })
+				.transform(Number)
+		])
+		.pipe(z.number().int().min(1).max(65535))
 		.default(5432)
 		.meta(
 			meta({
