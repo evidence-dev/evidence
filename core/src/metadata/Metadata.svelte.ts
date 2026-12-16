@@ -47,6 +47,13 @@ import type { WarehouseMode } from '../connectors/warehouse-mode';
 // decides whether the client sees success or a self-inflicted timeout error.
 const DEFAULT_CATALOG_QUERY_TIMEOUT_MS = 15_000;
 const CATALOG_QUERY_RETRIES = 2;
+const BIGQUERY_DATASET_CONCURRENCY = 4;
+
+// A refusal on one dataset (BigQuery reports missing datasets this way to identities without
+// project-wide access). A project-level refusal or any other error still fails the whole load.
+function isDatasetRefusal(error: string): boolean {
+	return error.includes('Access Denied: Table ') || error.includes('Access Denied: Dataset ');
+}
 
 // After a cold-miss timeout the server keeps scanning and warms its cache; these
 // silent retries pick that up so the schema panel self-heals instead of surfacing an
@@ -146,6 +153,7 @@ export class Metadata {
 
 	// Bumped each load(); a superseded in-flight load checks this before writing terminal state.
 	#loadGeneration = 0;
+	#bigQueryRefused: { key: string; errors: Map<string, string> } = { key: '', errors: new Map() };
 
 	#revalidateTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -318,7 +326,7 @@ export class Metadata {
 		}
 
 		if (this.#warehouseMode === 'bigquery') {
-			return await this.#loadBigQuery();
+			return await this.#loadBigQuery(generation);
 		}
 
 		if (this.#warehouseMode === 'fabric') {
@@ -456,6 +464,10 @@ export class Metadata {
 						if (result.error) {
 							if (timedOut) {
 								throw new AbortError(`Catalog query timed out after ${timeoutMs}ms`);
+							}
+							// A dataset refusal won't change on retry.
+							if (isDatasetRefusal(result.error)) {
+								throw new AbortError(result.error);
 							}
 							throw new Error(result.error);
 						}
@@ -1146,13 +1158,15 @@ WHERE ${dbFilter} AND engine LIKE '%View%'`
 		}
 	}
 
-	async #loadBigQuery(): Promise<void> {
+	async #loadBigQuery(generation: number): Promise<void> {
+		const allowlist = [...this.#schemaAllowlist];
+		const isCurrent = () => generation === this.#loadGeneration;
 		try {
 			// BigQuery's INFORMATION_SCHEMA is per-dataset (or `region-*` with
 			// elevated perms). We require an explicit datasets allowlist and fan
 			// out per-dataset — much cheaper, and matches what the user opted in
 			// to in the connectors UI.
-			if (this.#schemaAllowlist.length === 0) {
+			if (allowlist.length === 0) {
 				const title = 'No BigQuery datasets configured';
 				if (!toast.getActiveToasts().find((t) => t.title === title)) {
 					toast.error(title, {
@@ -1165,44 +1179,102 @@ WHERE ${dbFilter} AND engine LIKE '%View%'`
 			}
 
 			const escapeIdent = (s: string) => '`' + s.replace(/`/g, '\\`') + '`';
-			const columnsUnion = this.#schemaAllowlist
-				.map(
-					(dataset) =>
-						`SELECT '${dataset.replace(/'/g, "''")}' AS table_schema, table_name, column_name, data_type, ordinal_position
+			const label = (dataset: string) => `'${dataset.replace(/'/g, "''")}'`;
+			const columnsSql = (datasets: string[]) =>
+				`${datasets
+					.map(
+						(dataset) =>
+							`SELECT ${label(dataset)} AS table_schema, table_name, column_name, data_type, ordinal_position
 FROM ${escapeIdent(dataset)}.INFORMATION_SCHEMA.COLUMNS`
-				)
-				.join('\nUNION ALL\n');
-
-			const viewsUnion = this.#schemaAllowlist
-				.map(
-					(dataset) =>
-						`SELECT '${dataset.replace(/'/g, "''")}' AS table_schema, table_name
+					)
+					.join('\nUNION ALL\n')}\nORDER BY table_schema, table_name, ordinal_position`;
+			const viewsSql = (datasets: string[]) =>
+				datasets
+					.map(
+						(dataset) =>
+							`SELECT ${label(dataset)} AS table_schema, table_name
 FROM ${escapeIdent(dataset)}.INFORMATION_SCHEMA.TABLES
 WHERE table_type = 'VIEW'`
-				)
-				.join('\nUNION ALL\n');
+					)
+					.join('\nUNION ALL\n');
+			type ColumnRow = {
+				table_schema: string;
+				table_name: string;
+				column_name: string;
+				data_type: string;
+			};
+			type ViewRow = { table_schema: string; table_name: string };
 
-			const [columnsResult, viewsResult] = await Promise.all([
-				this.#catalogQuery<{
-					table_schema: string;
-					table_name: string;
-					column_name: string;
-					data_type: string;
-				}>(`${columnsUnion}\nORDER BY table_schema, table_name, ordinal_position`),
-				this.#catalogQuery<{ table_schema: string; table_name: string }>(viewsUnion)
-			]);
+			// Datasets this identity was refused on stay skipped until the workspace or allowlist changes,
+			// so reloads and revalidations go back to the two-query path.
+			const allowlistKey = `${extract(this.#queryService.workspaceId)}\n${allowlist.join('\n')}`;
+			if (this.#bigQueryRefused.key !== allowlistKey) {
+				this.#bigQueryRefused = { key: allowlistKey, errors: new Map() };
+			}
+			const refused = this.#bigQueryRefused.errors;
+			const candidates = allowlist.filter((dataset) => !refused.has(dataset));
 
-			if (columnsResult.error) {
-				logger.error({ columnsResult }, 'Failed to fetch BigQuery metadata');
-				throw new Error(`Failed to fetch BigQuery metadata: ${columnsResult.error}`);
+			let columnRows: ColumnRow[] = [];
+			let viewRows: ViewRow[] = [];
+			let anyReadable = false;
+			if (candidates.length > 0) {
+				const [columns, views] = await Promise.all([
+					this.#catalogQuery<ColumnRow>(columnsSql(candidates)),
+					this.#catalogQuery<ViewRow>(viewsSql(candidates))
+				]);
+				if (!columns.error) {
+					anyReadable = true;
+					columnRows = columns.rows;
+					viewRows = views.error ? [] : views.rows;
+				} else if (!isDatasetRefusal(columns.error)) {
+					throw new Error(`Failed to fetch BigQuery metadata: ${columns.error}`);
+				} else {
+					// A refused dataset fails the combined query, so find the readable ones one by one.
+					const readable: string[] = [];
+					const sorted = [...candidates].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+					for (let i = 0; i < sorted.length; i += BIGQUERY_DATASET_CONCURRENCY) {
+						if (!isCurrent()) return;
+						const batch = await Promise.all(
+							sorted.slice(i, i + BIGQUERY_DATASET_CONCURRENCY).map(async (dataset) => ({
+								dataset,
+								result: await this.#catalogQuery<ColumnRow>(columnsSql([dataset]))
+							}))
+						);
+						for (const { dataset, result } of batch) {
+							if (!result.error) {
+								readable.push(dataset);
+								for (const row of result.rows) columnRows.push(row);
+							} else if (isDatasetRefusal(result.error)) {
+								refused.set(dataset, result.error);
+							} else {
+								throw new Error(`Failed to fetch BigQuery metadata: ${result.error}`);
+							}
+						}
+					}
+					if (!isCurrent()) return;
+					if (readable.length > 0) {
+						anyReadable = true;
+						const views = await this.#catalogQuery<ViewRow>(viewsSql(readable));
+						viewRows = views.error ? [] : views.rows;
+					}
+					logger.warn(
+						{ datasets: [...refused.keys()], errors: [...refused.values()] },
+						'Skipped BigQuery datasets the warehouse identity cannot read'
+					);
+				}
 			}
 
-			const viewNames = new SvelteSet(
-				viewsResult.error ? [] : viewsResult.rows.map((r) => `${r.table_schema}.${r.table_name}`)
-			);
+			// A newer load (e.g. after the allowlist changed) owns the catalog now.
+			if (!isCurrent()) return;
+			if (!anyReadable) {
+				const error = [...refused.values()][0];
+				logger.error({ errors: [...refused.values()] }, 'Failed to fetch BigQuery metadata');
+				throw new Error(`Failed to fetch BigQuery metadata: ${error}`);
+			}
 
+			const viewNames = new SvelteSet(viewRows.map((v) => `${v.table_schema}.${v.table_name}`));
 			const columnsByTable = groupColumnsByTable(
-				columnsResult.rows,
+				columnRows,
 				(row) => `${row.table_schema}.${row.table_name}`,
 				({ column_name, data_type }) => ({
 					name: column_name,
@@ -1228,7 +1300,7 @@ WHERE table_type = 'VIEW'`
 			logger.error(e, 'Failed to fetch BigQuery metadata');
 			throw new Error('Failed to fetch BigQuery metadata', { cause: e });
 		} finally {
-			this.#loading = false;
+			if (isCurrent()) this.#loading = false;
 		}
 	}
 
