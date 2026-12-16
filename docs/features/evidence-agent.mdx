@@ -1,6 +1,6 @@
 ---
 title: 'Evidence Agent'
-description: 'Shape the Evidence Agent with version-controlled context and skills in the agent/ directory.'
+description: 'Shape the Evidence Agent with version-controlled context and skills in the agent/ directory, and connect it to other tools with MCP.'
 keywords:
   - AI analytics
   - natural language query
@@ -114,6 +114,10 @@ Quality, outcome, and topic come from analyzing each conversation. Select **Anal
 ## Test the agent with evals
 
 To check that changes to context and skills improve the agent's answers, write [agent evals](/features/agent-evals) in `agent/evals/`: questions with known answers that run from the editor and on every pull request.
+
+## Connect other tools with MCP
+
+The agent can also use tools from other services, such as your task tracker, CRM, or docs, through MCP servers. For example, a reader can ask it to create a Linear issue about a trend it found. See [Agent MCP connections](/features/agent-mcp-connections).
 
 ## Beyond Evidence Studio
 

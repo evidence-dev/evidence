@@ -1,0 +1,102 @@
+---
+title: 'Agent MCP Connections'
+description: 'Connect the Evidence Agent to your task tracker, CRM, docs and other tools with MCP servers.'
+keywords:
+  - mcp
+  - model context protocol
+  - mcp server
+  - mcp client
+  - ai agent integrations
+  - ai agent tools
+---
+
+import StudioOnly from '/snippets/studio-only.mdx';
+
+<StudioOnly />
+
+The [Evidence Agent](/features/evidence-agent) can work with other services your team uses, such as your task tracker, CRM, or docs. Viewers can then ask the agent to act on what it finds, for example "create a Linear issue to follow up on the drop in EMEA signups".
+
+Services connect through MCP ([Model Context Protocol](https://modelcontextprotocol.io)), a standard way for AI agents to use other apps. A service that supports it publishes an **MCP server**: a URL that offers the agent a set of **tools**, which are actions such as "search issues" or "create an issue".
+
+The agent uses connected services in two ways:
+
+- **Context**: background that explains an answer, such as metric definitions, tickets, docs, or meeting notes.
+- **Actions**: things a viewer asks it to do, such as filing an issue, adding a note, or updating a record.
+
+Numbers and charts still come from your project's data. The agent is instructed to use connected services for context and actions, not as data to analyze.
+
+## Add a connection
+
+1. Go to **Settings → AI Agent** and scroll down to **MCP connections**.
+2. Select **Add MCP**.
+3. Pick a service from the list, or select **Custom** to connect any MCP server by URL.
+
+Connections apply to your whole organization, and only admins can edit them. Changes save automatically and apply to the agent right away, without publishing.
+
+### Built-in services
+
+| Service | Use it for                         |
+| ------- | ---------------------------------- |
+| Linear  | Issues, projects and cycles        |
+| Notion  | Docs and specs                     |
+| Sentry  | Errors, issues and traces          |
+| Attio   | CRM records, lists and notes       |
+| Granola | Meeting notes and transcripts      |
+| Atlan   | Data catalog, lineage and glossary |
+| dbt     | Models, metrics and semantic layer |
+| Euno    | Model lineage and governance       |
+
+Linear, Notion, Sentry, Attio, Granola, and Atlan are added as soon as you pick them, and each viewer signs in with their own account the first time they need the service. There's nothing else to set up.
+
+dbt and Euno open a form when you pick them. Set them up so each viewer signs in:
+
+- **dbt**: replace the **Server URL** with your account's **MCP Endpoint URL**, from **Account settings → Access URLs** in dbt, and set **Authentication** to **OAuth (sign in)**. Signing in requires a dbt Starter, Enterprise, or Enterprise+ account. dbt's API-key setup needs extra headers that Evidence can't send.
+- **Euno**: set **Authentication** to **OAuth (sign in)**, which is the setup Euno recommends.
+
+### Custom servers
+
+To connect a service that isn't in the list, find its MCP server URL in the provider's docs. Hosted MCP servers usually have an https URL ending in `/mcp`. Two kinds of server don't work:
+
+- Servers you install and run on your own computer, for example with an `npx` or `docker` command.
+- Servers that only offer an older URL ending in `/sse`. Check the provider's docs for a newer URL.
+
+The server must also be reachable from the public internet: Evidence can't connect to servers inside your company network, such as behind a VPN or firewall.
+
+For a custom server, fill in:
+
+| Field              | Description                                                                                                      |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| **Name**           | A short name for the service, such as `jira`. Letters, numbers, hyphens, and underscores only.                   |
+| **Server URL**     | The MCP server URL from the provider's docs, for example `https://mcp.example.com/mcp`.                          |
+| **Description**    | Optional. What the service is for. The agent uses it to decide when to use the service.                          |
+| **Authentication** | How Evidence signs in to the service. See [Authentication](#authentication).                                     |
+| **Allowed tools**  | Optional. A comma-separated list of the tools the agent may use. Leave it blank to allow all the server's tools. |
+
+## Authentication
+
+The provider's MCP docs say which option its server supports.
+
+- **OAuth (sign in)**: each viewer signs in to the service with their own account, so the agent can only do what that viewer could do themselves. The first time a viewer asks for something that needs the service, the agent asks them to sign in, and it remembers the sign-in, so viewers usually only sign in once. Most services need nothing else. A few providers make you create an OAuth app in their settings first: copy the app's **Client ID** and **Client secret** into the form, and paste the callback URL shown in the form into the app's settings.
+- **Bearer token** or **Custom header**: a single API key, shared by every viewer. Create the key in the provider's settings and paste it into **Token**. Choose **Bearer token** if the provider's docs say to send the key as a bearer token (`Authorization: Bearer <key>`). Choose **Custom header** if they name a different header, such as `X-Api-Key`, and enter that header name. Evidence sends one header, so a server that needs several headers can't use this option. Every action runs as the account that owns the key.
+- **None**: for servers that don't require sign-in.
+
+API keys and client secrets are stored encrypted and can't be viewed in Evidence after you save them. To keep the current value when editing a connection, leave the field blank.
+
+## Control what the agent can do
+
+The agent takes an action when a viewer asks for it, without a separate confirmation step. To limit what it can do:
+
+- List only the tools you want in **Allowed tools**, for example tools that search and create issues but not ones that delete them. The provider's MCP docs list each tool's name.
+- Prefer OAuth, so each action is limited to what the viewer's own account can do.
+- With an API key, create one that only allows what every viewer may do, for example a read-only key.
+
+## Where connected tools are available
+
+| Where the viewer asks     | Connected tools available                                                  |
+| ------------------------- | -------------------------------------------------------------------------- |
+| Chat in published reports | Yes                                                                        |
+| Slack                     | Yes. A viewer who needs to sign in to a service gets a link to connect it. |
+| Chat in the editor        | No                                                                         |
+| Embedded reports          | No                                                                         |
+
+If a server can't be reached, the agent answers without it. To check a new connection, open the chat in a published report and ask the agent to use the service, for example "list my open Linear issues". OAuth services first ask you to connect your account.

@@ -779,6 +779,7 @@
               "features/row-level-security",
               "features/evidence-agent",
               "features/agent-evals",
+              "features/agent-mcp-connections",
               "features/translations",
               "features/embedded-analytics",
               "features/scheduled-reports"
