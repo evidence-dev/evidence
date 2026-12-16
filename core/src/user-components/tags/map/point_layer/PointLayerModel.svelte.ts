@@ -442,8 +442,12 @@ export class PointLayerModel {
 		const buildStart = typeof performance !== 'undefined' ? performance.now() : null;
 		const features = data
 			.map((row, idx): GeoJSON.Feature<GeoJSON.Point, FeatureProperties> | null => {
-				const lat = Number(row[latColumn]);
-				const lng = Number(row[lngColumn]);
+				const rawLat = row[latColumn];
+				const rawLng = row[lngColumn];
+				if (rawLat == null || rawLng == null) return null;
+
+				const lat = Number(rawLat);
+				const lng = Number(rawLng);
 
 				// Skip invalid coordinates
 				if (isNaN(lat) || isNaN(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
