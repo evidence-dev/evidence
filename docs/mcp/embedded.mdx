@@ -1,0 +1,131 @@
+---
+title: 'Embedded MCP'
+description: 'Let your own AI agent use the Studio MCP on behalf of your users, without Evidence accounts or sign-in.'
+tag: 'Beta'
+keywords:
+  - embedded mcp
+  - mcp token
+  - mcp authentication
+  - ai agent
+  - embedded analytics
+---
+
+import StudioOnly from '/snippets/studio-only.mdx';
+
+<StudioOnly />
+
+<Warning>Embedded MCP is in beta and available on the Enterprise plan once it is enabled for your organization.</Warning>
+
+Embedded MCP lets your own AI agent use the [Studio MCP](/mcp/studio) on behalf of your users. Your users don't need Evidence accounts.
+
+Your backend creates a short-lived token for each user session with an organization API key, the same kind of key the [Embed API](/features/embedded-analytics) uses. Your agent sends that token to the MCP server, which answers as that user: it reads the pages you allow and, if you enable it, queries your warehouse with the access role you choose.
+
+## Before you start
+
+- **API key:** an organization API key from **Settings → API Keys**. Keep it on your servers.
+- **Pages:** the pages the agent may read must be published.
+- **Access roles:** to let the agent query your warehouse, set up a role for each group of users under **Settings → Access Rules**. Queries run as that role.
+
+## Create a token
+
+From your backend, for each user session:
+
+```bash
+curl https://management.evidence.studio/v1/embedded/mcp \
+  --request POST \
+  --header 'Authorization: Bearer YOUR_API_KEY' \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "userId": "user_0123456",
+    "pages": ["sales/overview"],
+    "bqRole": "sales_team_emea",
+    "attributes": null,
+    "tools": ["list_projects", "list_project_pages", "get_page_summary", "get_page_content", "list_tables", "get_metadata", "run_query"],
+    "ttl": 600
+  }'
+```
+
+Response (`201`):
+
+```json
+{ "token": "eyJhbGciOi...", "expiresAt": "2026-12-01T12:15:00.000Z" }
+```
+
+| Field        | Required | Description                                                                                                                                                              |
+| ------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `userId`     | Yes      | A stable ID from your own system, such as a user or customer ID. On your own warehouse without `bqRole` or `role`, it must be the ID of a member of your organization. |
+| `pages`      | Yes      | 1 to 50 published pages from one project, as `<project-slug>/<page-path>`: the end of the page's published URL. For `https://evidence.studio/org_123456/sales/overview`, send `sales/overview`. |
+| `attributes` | Yes      | `null`, or up to 100 row-level security attributes, each `{ "key": "region", "value": "emea" }`.                                                                          |
+| `bqRole`     | No       | BigQuery: the access role this user's queries run as. Set it on your server from your own logged-in user.                                                                 |
+| `role`       | No       | Databricks and Athena: the access role this user's queries run as. Send `role` or `bqRole`, not both.                                                                     |
+| `tools`      | No       | The tools the token can use. Defaults to the page tools. A list you send replaces the default.                                                                            |
+| `ttl`        | No       | Lifetime in seconds, from 300 to 3600. Default 600.                                                                                                                      |
+
+You can send `pageIds`, a list of page IDs, instead of `pages`.
+
+Tokens are encrypted and can be several kilobytes long. Create a new one shortly before `expiresAt`.
+
+## Connect your agent
+
+The MCP server is at `https://evidence.studio/api/mcp` and uses the Streamable HTTP transport.
+
+- Send `Authorization: Bearer <token>` with every request. With an MCP SDK, pass the header in the Streamable HTTP transport's request options. Don't configure OAuth: the token replaces sign-in.
+- When you create a new token, open a new transport and client. The server keeps no session, so this is cheap.
+- A 401 means the token has expired or was revoked: create a new one. A 503 means the token couldn't be checked right now: retry after a few seconds.
+
+## Tools
+
+**Page tools** (the default): `list_projects`, `list_project_pages`, `get_page_summary`, `get_page_content`, `search_published_content`, `whoami`, `list_organizations`, `search_docs` and `read_doc`. They only see the token's pages, as currently published, and run no queries. `get_page_content` returns the page's source, including any SQL written in it.
+
+**Warehouse tools**: `run_query` (one read-only `SELECT` or `WITH` query per call), `list_tables` and `get_metadata`. They're available only when you list them in `tools` and send an access role. The token then also gets `get_context`, which returns the SQL dialect. `run_query` also needs **Can run queries** turned on for the viewer agent in your organization's AI agent settings.
+
+| Warehouse                   | Access role field | Warehouse tools   |
+| --------------------------- | ----------------- | ----------------- |
+| BigQuery                    | `bqRole`          | Available         |
+| Databricks, Athena          | `role`            | Available         |
+| Evidence warehouse          | —                 | Not available yet |
+| Other warehouses            | —                 | Not available     |
+
+If you send a `tools` list, include `list_projects` and `list_project_pages` so the agent can find its pages.
+
+## What limits the data
+
+- **Warehouse tools read whatever the role can read** in your warehouse, not only the data on the token's pages. Give each role read-only access to just the data its users should see.
+- **BigQuery row access policies hide rows, not table sizes.** A role that can read a dataset can see each table's total row count.
+- **Query cost:** consider warehouse quotas to cap what agents can spend.
+
+## Protections
+
+- Tokens last at most 1 hour and only work with the MCP server.
+- A token only covers your organization, its listed pages and its role.
+- You can revoke a token, or all of your organization's tokens, at any time. Revocation takes effect within a few seconds.
+- Creating and revoking tokens is recorded in your audit log.
+
+## Revoke tokens
+
+```bash
+# One token
+curl https://management.evidence.studio/v1/embedded/mcp/revoke \
+  --request POST \
+  --header 'Authorization: Bearer YOUR_API_KEY' \
+  --header 'Content-Type: application/json' \
+  --data '{ "token": "eyJhbGciOi..." }'
+
+# Every token in your organization
+curl https://management.evidence.studio/v1/embedded/mcp/revoke-all \
+  --request POST \
+  --header 'Authorization: Bearer YOUR_API_KEY'
+```
+
+After a suspected leak, revoke all tokens and rotate the API key.
+
+## Errors
+
+Errors have the body `{ "error": "..." }`, sometimes with an `issues` list naming each field to fix.
+
+| Status | Meaning                                                                                                                     |
+| ------ | --------------------------------------------------------------------------------------------------------------------------- |
+| 400    | The request is invalid, for example because of an unknown project, an unpublished page or an unknown role. The error message names the problem.   |
+| 401    | The API key is invalid or can't create tokens.                                                                              |
+| 403    | Embedded MCP isn't enabled for your organization.                                                                           |
+| 429    | Too many requests. Retry after a minute.                                                                                    |

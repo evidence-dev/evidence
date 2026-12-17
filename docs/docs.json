@@ -790,6 +790,7 @@
             "pages": [
               "mcp/overview",
               "mcp/studio",
+              "mcp/embedded",
               "mcp/docs"
             ]
           },
