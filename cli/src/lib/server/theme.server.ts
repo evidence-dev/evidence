@@ -10,6 +10,7 @@
 import { parseFrontmatter } from '@evidence/core/utils/parseFrontmatter';
 import { resolveTheme } from '@evidence/core/theme/resolve-theme';
 import {
+	parseThemeFileOverrides,
 	themeOverridesSchema,
 	type ThemeConfig,
 	type ThemeOverrides
@@ -23,7 +24,7 @@ function parseThemeOverrides(raw: unknown): ThemeOverrides | null {
 
 /** Resolve the project-level theme from theme.yaml (Evidence defaults → project). */
 export async function resolveProjectTheme(cwd: string): Promise<ThemeConfig> {
-	const projectOverrides = parseThemeOverrides(await loadProjectTheme(cwd));
+	const projectOverrides = parseThemeFileOverrides(await loadProjectTheme(cwd)).overrides;
 	return resolveTheme(null, null, projectOverrides, null);
 }
 
@@ -33,7 +34,7 @@ export async function resolveProjectTheme(cwd: string): Promise<ThemeConfig> {
  * theme, so the result is always safe to apply.
  */
 export async function resolvePageTheme(cwd: string, pageContent: string): Promise<ThemeConfig> {
-	const projectOverrides = parseThemeOverrides(await loadProjectTheme(cwd));
+	const projectOverrides = parseThemeFileOverrides(await loadProjectTheme(cwd)).overrides;
 	const pageOverrides = parseThemeOverrides(extractFrontmatterTheme(pageContent));
 	return resolveTheme(null, null, projectOverrides, pageOverrides);
 }

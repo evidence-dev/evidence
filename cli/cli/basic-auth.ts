@@ -77,3 +77,6 @@ export const SERVE_HARDENED_HEADERS: Record<string, string> = {
 	'Referrer-Policy': 'no-referrer',
 	'X-Frame-Options': 'DENY'
 };
+
+/** Sent by `evidence validate`; a foreign page can't add it without a CORS preflight. */
+export const CLI_REQUEST_HEADER = 'x-evidence-cli';

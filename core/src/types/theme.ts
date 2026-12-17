@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 // Color can be a hex string
-const hexColorSchema = z.string().regex(/^#[0-9A-Fa-f]{6}$/);
+export const hexColorSchema = z.string().regex(/^#[0-9A-Fa-f]{6}$/);
 
 // Theme mode colors - each color has light and dark variants
 const themeColorSchema = z.object({
@@ -296,6 +296,52 @@ export const themeOverridesSchema = z.object({
 
 export type ThemeConfig = z.infer<typeof themeConfigSchema>;
 export type ThemeOverrides = z.infer<typeof themeOverridesSchema>;
+
+// Rejected values inherit instead of voiding the whole hand-edited file.
+export function parseThemeFileOverrides(raw: unknown): {
+	overrides: ThemeOverrides | null;
+	issues: z.ZodIssue[];
+} {
+	const { data, issues } = dropRejectedValues(themeOverridesSchema, raw ?? {});
+	return { overrides: data, issues };
+}
+
+const MAX_PRUNE_ROUNDS = 5;
+
+export function dropRejectedValues<T extends z.ZodType>(
+	schema: T,
+	raw: unknown
+): { data: z.output<T> | null; issues: z.ZodIssue[] } {
+	const result = schema.safeParse(raw);
+	if (result.success) return { data: result.data, issues: [] };
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+		return { data: null, issues: result.error.issues };
+	}
+
+	const pruned = structuredClone(raw) as Record<PropertyKey, unknown>;
+	let attempt: z.ZodSafeParseResult<z.output<T>> = result;
+	for (let round = 1; !attempt.success && round <= MAX_PRUNE_ROUNDS; round++) {
+		for (const { path } of attempt.error.issues) {
+			// Deleting one array entry leaves a hole the schema still rejects.
+			const arrayAt = path.findIndex((key) => typeof key === 'number');
+			const target = arrayAt === -1 ? path : path.slice(0, arrayAt);
+			// Still rejected after a round means the parent is the problem.
+			const depth = round === MAX_PRUNE_ROUNDS ? 1 : Math.max(1, target.length - round + 1);
+			deletePath(pruned, target.slice(0, depth));
+		}
+		attempt = schema.safeParse(pruned);
+	}
+	return { data: attempt.success ? attempt.data : null, issues: result.error.issues };
+}
+
+function deletePath(root: Record<PropertyKey, unknown>, path: PropertyKey[]) {
+	if (path.length === 0) return;
+	const parent = path
+		.slice(0, -1)
+		.reduce<unknown>((node, key) => (node as Record<PropertyKey, unknown>)?.[key], root);
+	if (parent && typeof parent === 'object') Reflect.deleteProperty(parent, path[path.length - 1]);
+}
+
 export type ThemeColor = z.infer<typeof themeColorSchema>;
 export type ColorPalette = z.infer<typeof colorPaletteSchema>;
 export type ColorScale = z.infer<typeof colorScaleSchema>;

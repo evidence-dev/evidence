@@ -1,5 +1,6 @@
 import { logger } from '../../../shims/logger';
 import type { EChartsOption } from 'echarts';
+import { markupSafeColor } from '../echarts/series-marker';
 
 // Range type definition
 export interface Range {
@@ -37,8 +38,8 @@ export function getSparklineVizConfig(
 	const tooltipTextColor = themeColors?.foreground ?? baseContent;
 	const axisPointerColor = themeColors?.mutedForeground ?? baseContentMuted;
 
-	// Use a default color based on theme if not provided
-	const defaultColor = color || baseContentMuted;
+	// Non-interactive sparklines insert the SVG as HTML, and ECharts doesn't escape the color there.
+	const defaultColor = color ? markupSafeColor(color, baseContentMuted) : baseContentMuted;
 
 	// Configure the chart
 	const config: EChartsOption = {

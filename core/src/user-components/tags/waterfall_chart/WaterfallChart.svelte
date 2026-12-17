@@ -39,6 +39,7 @@
 	import { getThemeToken } from '../../../theme/get-theme-token';
 	import { getCardContext } from '../../common/card-context.svelte';
 	import { colorPalettes as defaultColorPalettes } from '../echarts/echarts-themes';
+	import { markupSafeColor } from '../echarts/series-marker';
 	import { measureTextWidth } from '../funnel_chart/funnel-labels';
 	import chroma from 'chroma-js';
 	import {
@@ -409,7 +410,7 @@
 				const step = dataIndex === undefined ? undefined : steps[dataIndex];
 				if (!step) return '';
 
-				const marker = `<span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${kindColors[step.kind]};margin-right:6px;vertical-align:middle;"></span>`;
+				const marker = `<span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${markupSafeColor(kindColors[step.kind])};margin-right:6px;vertical-align:middle;"></span>`;
 				const rows: string[] = [];
 				if (step.kind === 'total') {
 					rows.push(

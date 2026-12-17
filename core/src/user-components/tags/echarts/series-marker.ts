@@ -83,6 +83,14 @@ export function getRenderedSeriesColor(
 	return extractSwatchColor(raw, fallback);
 }
 
+// Chat and insight authors set marker colors, and the marker lands in tooltip HTML.
+const MARKUP_SAFE_COLOR = /^[#\w\s(),.%/+-]+$/;
+
+/** The color as given when it can't leave a `style` attribute, else `fallback`, which draws no swatch as an unparseable color did. */
+export function markupSafeColor(color: string, fallback = 'transparent'): string {
+	return MARKUP_SAFE_COLOR.test(color) ? color : fallback;
+}
+
 /**
  * Options for marker generation
  */
@@ -120,6 +128,7 @@ export function getSeriesTypeMarker(
 		const colorMatch = echartsMarker.match(/background-color:([^;"]+)/);
 		color = colorMatch?.[1] || '#000';
 	}
+	color = markupSafeColor(color);
 
 	const shape = getMarkerShape(seriesType);
 

@@ -66,4 +66,25 @@ theme:
 		const theme = await resolvePageTheme(cwd, page);
 		expect(theme.colors.base.light).toBe(PROJECT_BASE);
 	});
+
+	it('drops only the theme.yaml values the schema rejects, as Studio does', async () => {
+		await writeFile(
+			join(cwd, 'theme.yaml'),
+			`colors:\n  base:\n    light: not-a-hex-color\n    dark: "${PROJECT_BASE}"\nbaseFontSize: 14px\nsidebarFontSize: "1px}</style>"\n`
+		);
+		const theme = await resolveProjectTheme(cwd);
+		expect(theme.colors.base.dark).toBe(PROJECT_BASE);
+		expect(theme.colors.base.light).not.toBe('not-a-hex-color');
+		expect(theme.baseFontSize).toBe('14px');
+		expect(theme.sidebarFontSize).toBeUndefined();
+	});
+
+	it('falls back to the defaults when theme.yaml is a scalar or a list', async () => {
+		for (const content of ['"</style>"\n', '42\n', '- "#ffffff"\n', 'true\n']) {
+			await writeFile(join(cwd, 'theme.yaml'), content);
+			const theme = await resolveProjectTheme(cwd);
+			expect(theme.colors.base.light, content).not.toBe(PROJECT_BASE);
+			expect(theme.sidebarFontSize, content).toBeUndefined();
+		}
+	});
 });

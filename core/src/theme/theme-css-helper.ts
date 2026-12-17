@@ -580,5 +580,7 @@ export function generateThemeCSS(config: ThemeConfig, options: ThemeCSSOptions =
 		`;
 	}
 
-	return css;
+	// Every caller emits this inside {@html `<style>…</style>`}; a '<' from a
+	// stored theme value must never be able to close that element.
+	return css.replaceAll('<', '\\3c ');
 }

@@ -12,6 +12,7 @@ import pc, { createColors } from 'picocolors';
 import type { Server as ServerType } from '@sveltejs/kit';
 import type { SSRManifest } from '@sveltejs/kit';
 import { printResult, resolveFormat, type OutputOptions } from './output.ts';
+import { CLI_REQUEST_HEADER } from './basic-auth.ts';
 
 interface ValidateOptions {
 	output: OutputOptions;
@@ -82,7 +83,10 @@ async function respondViaBuiltServer(query: string): Promise<Response> {
 	const svelteKitServer = new Server(manifest);
 	await svelteKitServer.init({ env: Bun.env as Record<string, string> });
 
-	return svelteKitServer.respond(new Request(`http://localhost/api/validate${query}`), {
+	const request = new Request(`http://localhost/api/validate${query}`, {
+		headers: { [CLI_REQUEST_HEADER]: '1' }
+	});
+	return svelteKitServer.respond(request, {
 		getClientAddress: () => '127.0.0.1'
 	});
 }

@@ -263,3 +263,29 @@ describe('radius token (unit-free, rem-default)', () => {
 		expect(generateThemeCSS(raw)).toContain('--radius: 3rem !important;');
 	});
 });
+
+describe('theme values cannot close the <style> element', () => {
+	test('a "<" in any raw theme value is escaped in the generated CSS', () => {
+		// Stored themes outside theme.yaml are cast, not parsed; the CSS is emitted
+		// inside {@html `<style>…</style>`} on every route.
+		const payload = '1px}</style><p id="evi3382-marker">x</p><style>';
+		const raw = resolveThemeOverrides(DEFAULT_THEME, {
+			sidebarFontSize: payload,
+			colors: { positive: { light: payload, dark: payload } },
+			colorPalettes: { default: { light: [payload], dark: [payload] } },
+			table: { linkColor: { light: payload, dark: payload } }
+		} as unknown as ThemeOverrides);
+		for (const css of [
+			generateThemeCSS(raw),
+			generateThemeCSS(raw, { lightModeOnly: true }),
+			generateThemeCSS(raw, { scopeSelector: '.editor-preview-pane' })
+		]) {
+			expect(css).not.toContain('<');
+			expect(css).toContain('--theme-sidebar-font-size: 1px}\\3c /style>');
+		}
+	});
+
+	test('a documented theme generates no escapes', () => {
+		expect(generateThemeCSS(DEFAULT_THEME)).not.toContain('\\3c ');
+	});
+});

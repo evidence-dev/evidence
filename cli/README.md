@@ -253,7 +253,7 @@ The commands that are pure TypeScript and don't need the SvelteKit bundle: `help
 `validate` and `docs` go through SvelteKit's HTTP layer, which uses `import.meta.glob` — a vite-only construct. Two options:
 
 - Run `pnpm cli:build` once, then `./cli/dist/evidence validate` reflects the latest source. (You only need to rebuild when SvelteKit-side code changes.)
-- Or run `pnpm evd dev` and hit the same endpoints directly: `curl http://localhost:3000/api/validate`.
+- Or run `pnpm evd dev` and hit the same endpoints directly: `curl -H 'X-Evidence-CLI: 1' http://localhost:3000/api/validate`.
 
 ### Other commands
 

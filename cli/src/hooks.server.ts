@@ -1,9 +1,10 @@
-import type { Handle } from '@sveltejs/kit';
+import { json, type Handle, type RequestEvent } from '@sveltejs/kit';
 import { stat, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { isServeMode, basicAuthConfigured } from '$lib/server/serve-mode';
 import { checkBasicAuth, SERVE_HARDENED_HEADERS } from '$cli/basic-auth';
 import { getProjectCwd } from '$lib/server/project-cwd';
+import { crossSiteRejection } from '$lib/server/cross-site';
 
 const STATIC_CONTENT_TYPES: Record<string, string> = {
 	'.png': 'image/png',
@@ -66,7 +67,7 @@ async function serveProjectStatic(pathname: string): Promise<Response | null> {
 
 // Routes that only exist for Studio auth or dev reload — neither can occur in
 // serve mode (serve requires connection.yaml and ships immutable content).
-const SERVE_DISABLED_PATHS = [
+const SERVE_DISABLED_ROUTES = [
 	'/login',
 	'/api/auth/status',
 	'/api/logout',
@@ -97,8 +98,9 @@ export const handle: Handle = async ({ event, resolve }) => {
 	}
 
 	if (isServeMode()) {
-		const path = event.url.pathname;
-		if (SERVE_DISABLED_PATHS.some((p) => path === p || path.startsWith(`${p}/`))) {
+		// The matched route, not the raw path, so a %-encoded spelling can't slip past.
+		const routeId = event.route.id;
+		if (routeId && SERVE_DISABLED_ROUTES.includes(routeId)) {
 			return new Response('Not Found', { status: 404 });
 		}
 
@@ -109,12 +111,19 @@ export const handle: Handle = async ({ event, resolve }) => {
 			});
 		}
 
-		const response = await resolve(event);
+		const response = rejectCrossSite(event) ?? (await resolve(event));
 		for (const [k, v] of Object.entries(SERVE_HARDENED_HEADERS)) {
 			response.headers.set(k, v);
 		}
 		return response;
 	}
 
-	return resolve(event);
+	return rejectCrossSite(event) ?? resolve(event);
 };
+
+function rejectCrossSite(event: RequestEvent): Response | null {
+	const { request, route, url } = event;
+	// The route SvelteKit matched (on the decoded path), so %-encoding can't dodge the check.
+	const rejection = crossSiteRejection(request.method, route.id ?? url.pathname, request.headers);
+	return rejection && json({ error: rejection.message }, { status: rejection.status });
+}
