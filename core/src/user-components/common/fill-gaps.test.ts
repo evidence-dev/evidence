@@ -748,6 +748,54 @@ describe('fillGaps', () => {
 			]);
 		});
 
+		it('should keep month-end dates when filling a month grain', () => {
+			const data = [
+				{ date: '2024-01-31', value: 1 },
+				{ date: '2024-02-29', value: 2 },
+				{ date: '2024-04-30', value: 4 }
+			];
+
+			const result = fillGaps({
+				data,
+				xColumn: 'date',
+				yColumn: 'value',
+				handleMissing: 'zero',
+				dateGrain: 'month',
+				xColumnType: 'date'
+			});
+
+			expect(result).toEqual([
+				{ date: '2024-01-31', value: 1 },
+				{ date: '2024-02-29', value: 2 },
+				{ date: '2024-03-31', value: 0 },
+				{ date: '2024-04-30', value: 4 }
+			]);
+		});
+
+		it('should fill a missing quarter end', () => {
+			const data = [
+				{ date: '2024-03-31', value: 1 },
+				{ date: '2024-06-30', value: 2 },
+				{ date: '2024-12-31', value: 4 }
+			];
+
+			const result = fillGaps({
+				data,
+				xColumn: 'date',
+				yColumn: 'value',
+				handleMissing: 'zero',
+				dateGrain: 'quarter',
+				xColumnType: 'date'
+			});
+
+			expect(result.map((r) => r.date)).toEqual([
+				'2024-03-31',
+				'2024-06-30',
+				'2024-09-30',
+				'2024-12-31'
+			]);
+		});
+
 		it('should handle year grain correctly', () => {
 			const data = [
 				{ date: '2020-01-01', value: 10 },
