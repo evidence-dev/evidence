@@ -176,14 +176,13 @@ export class InlineQueryMetadata extends Metadata {
 				dialectName === 'motherduck' ||
 				dialectName === 'athena'
 			) {
-				// Snowflake, BigQuery, Fabric (T-SQL), Postgres, Cube, Redshift, MotherDuck (DuckDB) and Athena
-				// have no DESCRIBE TABLE on a subquery. Run `SELECT * FROM (...) WHERE 1=0`
-				// instead — zero rows, but the result metadata still carries the column
-				// names and types from the warehouse driver.
+				// Use a zero-row query on dialects without DESCRIBE TABLE on a subquery.
+				// Cube can execute the full subquery for WHERE 1=0, so use LIMIT 0 there.
 				const dialect = queryService.dialect;
+				const zeroRowsClause = dialectName === 'cube' ? 'LIMIT 0' : 'WHERE 1=0';
 				const describeSql = dialect.strictDerivedTables
 					? tsqlZeroRowDescribe(dialect, queryToDescribe)
-					: `SELECT * FROM (${queryToDescribe}) ${dialect.quoteAlias('__describe__')} WHERE 1=0`;
+					: `SELECT * FROM (${queryToDescribe}) ${dialect.quoteAlias('__describe__')} ${zeroRowsClause}`;
 				const result = await queryService.query(describeSql);
 
 				if (result.error) {
