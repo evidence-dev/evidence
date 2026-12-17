@@ -83,6 +83,7 @@
 		mergeCurrentSearchParams
 	} from '../../common/transform-internal-link';
 	import { page } from '$app/state';
+	import { sanitizeHtmlCell } from './sanitize-html-cell';
 	import {
 		isMultiSelectEvent,
 		releaseOnUnmount
@@ -1195,8 +1196,7 @@
 														{neutralRange}
 													/>
 												{:else if cellColumnMeta?.html && typeof value === 'string' && row.render_type === 'cell_data'}
-													<!-- Note: @html renders raw HTML - ensure your data source is trusted -->
-													{@html value}
+													{@html sanitizeHtmlCell(value)}
 												{:else}
 													{@const imageUrl = cellColumnMeta?.image
 														? (row[`__image_${cellColumnMeta.alias}`] ?? row[cellColumnMeta.image])

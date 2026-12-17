@@ -62,7 +62,7 @@
 		"js-yaml": "^4.3.2",
 		"lucide-svelte": "^0.544.0",
 		"mode-watcher": "^1.0.8",
-		"mssql": "^11.0.1",
+		"mssql": "^12.8.4",
 		"pg": "^8.20.0",
 		"picocolors": "^1.1.1",
 		"runed": "^0.31.1",
