@@ -375,7 +375,48 @@ export const schema = {
 | \`evidence.openUrl(url)\` | Open an external \`http(s)\` URL in a new tab. The host must be named in the block (see Links). |
 | \`evidence.ready()\` | Signal that the first render is done. Call it after async draws so PDF/PNG export captures a finished frame. |
 
-The reliable pattern is to wrap your draw in \`async function render() { … }\`, then \`evidence.subscribe(render); await render();\` — \`evidence.query\` returns fresh rows each call, so the same function serves the first render and every reactive re-render.`
+The reliable pattern is to wrap your draw in \`async function render() { … }\`, then \`evidence.subscribe(render); await render();\` — \`evidence.query\` returns fresh rows each call, so the same function serves the first render and every reactive re-render.
+
+### Avoiding unnecessary queries on theme changes
+
+\`evidence.subscribe()\` fires on any state change, including switching between light and dark themes. If your render function calls \`evidence.query()\`, each theme switch can trigger an unnecessary warehouse query.
+
+If your data only depends on variables and filters, use more specific subscriptions:
+
+- \`evidence.onVariablesChange()\` to refresh data when variables change.
+- \`evidence.filters.subscribe()\` to refresh data when filters change.
+- \`evidence.onThemeChange()\` to update the appearance using previously fetched data.
+
+For example, the following component fetches data initially and when variables or filters change. Switching themes redraws the component without running another query.
+
+\`\`\`html
+<div id="result"></div>
+
+<script>
+  let rows = [];
+
+  function render() {
+    const result = document.getElementById("result");
+    result.textContent = "Total rows: " + rows.length;
+    result.style.color =
+      evidence.theme.mode === "dark" ? "#ffffff" : "#111111";
+  }
+
+  async function refreshData() {
+    rows = await evidence.query("daily_orders");
+    render();
+  }
+
+  evidence.onVariablesChange(refreshData);
+  evidence.filters.subscribe(refreshData);
+  evidence.onThemeChange(render);
+
+  await refreshData();
+  evidence.ready();
+</script>
+\`\`\`
+
+Replace \`daily_orders\` with the name of your query. If your component also depends on cross-filter selections, subscribe to those changes as well.`
 		},
 		{
 			title: 'Cross-filtering',
