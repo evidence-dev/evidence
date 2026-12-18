@@ -26,6 +26,8 @@ The proxy is the sole entry point and the authentication boundary; Evidence runs
   </Step>
   <Step title="Disable built-in authentication">
     Set `EVIDENCE_AUTH_DISABLED=true` so Evidence treats the proxy as the authentication boundary. HTTP Basic Auth may be retained as an additional layer where required.
+
+    Set `EVIDENCE_ALLOWED_HOSTS` to the hostname in the `Host` header the proxy forwards, usually the public hostname such as `reports.example.com` (comma-separate several). Without Basic Auth, Evidence answers only requests addressed to an IP address, `localhost`, or a listed hostname.
   </Step>
   <Step title="Configure the proxy against your identity provider">
     Connect the proxy to your identity provider over OIDC or SAML, and scope access to the appropriate users, groups, or domains. Route the proxy to the Evidence deployment.

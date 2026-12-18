@@ -35,6 +35,14 @@ evidence dev --host 0.0.0.0
 | `--port`, `-p` | Port to run on (default: 3000)      |
 | `--host`       | Bind address (default: `127.0.0.1`) |
 
+On a non-localhost `--host`, the server answers requests addressed to an IP address or `localhost`. To open it by a hostname, such as your machine's LAN name, list that hostname in `EVIDENCE_ALLOWED_HOSTS` (comma-separated; a leading dot, as in `.example.com`, also allows its subdomains):
+
+```bash
+EVIDENCE_ALLOWED_HOSTS=devbox.local evidence dev --host 0.0.0.0
+```
+
+Entries are plain hostnames, without `https://` or a path, and match in any case on any port. There is no allow-all value: `*` or `true` doesn't open the server to every hostname.
+
 ## Deploy
 
 ### `evidence launch`
@@ -321,4 +329,4 @@ Requires a direct connector configured in [`connection.yaml`](/cli/connections) 
 
 To serve beyond localhost, set `EVIDENCE_BASIC_USER` and `EVIDENCE_BASIC_PASSWORD` to protect the site with HTTP Basic Auth. The server refuses to start on a non-localhost `--host` without these set.
 
-On a trusted private network (VPN, Tailscale, internal VPC), `EVIDENCE_AUTH_DISABLED=true` skips authentication entirely.
+On a trusted private network (VPN, Tailscale, internal VPC), `EVIDENCE_AUTH_DISABLED=true` skips authentication entirely. The server then answers requests addressed to an IP address, `localhost`, or a hostname listed in `EVIDENCE_ALLOWED_HOSTS` (comma-separated plain hostnames, matched on any port; a leading dot also allows subdomains; there is no allow-all value). Set it to the hostname people open the site under, for example `EVIDENCE_ALLOWED_HOSTS=reports.example.com`.

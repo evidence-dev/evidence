@@ -191,6 +191,7 @@ export async function startServer(options: ServerOptions): Promise<void> {
 	let server!: ReturnType<typeof Bun.serve>;
 	let actualPort = port;
 	const MAX_PORT_ATTEMPTS = 10;
+	const passwordRequired = isServe && basicAuthConfigured() && !authDisabled();
 
 	for (let attempt = 0; attempt < MAX_PORT_ATTEMPTS; attempt++) {
 		try {
@@ -199,7 +200,7 @@ export async function startServer(options: ServerOptions): Promise<void> {
 				hostname: host,
 				idleTimeout: 255,
 
-				fetch: guardHost(host, async (req: Request, bunServer) => {
+				fetch: guardHost(host, passwordRequired, async (req: Request, bunServer) => {
 					// Serve mode: basic auth must cover static responses too — Bun's
 					// static branch returns before SvelteKit hooks run.
 					if (isServe && !checkBasicAuth(req.headers.get('authorization'))) {

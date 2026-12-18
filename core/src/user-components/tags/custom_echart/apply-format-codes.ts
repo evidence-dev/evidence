@@ -1,3 +1,4 @@
+import { format } from 'echarts';
 import { formatValue } from '../../formatValue';
 
 const FORMATTER_KEYS = new Set(['formatter', 'valueFormatter']);
@@ -58,7 +59,13 @@ function formatScalar(value: unknown, formatCode: string, language: Language): s
 	);
 }
 
-function makeFormatter(formatCode: string, language: Language): (input: unknown) => string {
+function makeFormatter(
+	formatCode: string,
+	language: Language,
+	isTooltip: boolean
+): (input: unknown) => string {
+	// Tooltip output can be set as HTML, so it is always encoded; labels draw it on the canvas as text.
+	const text = isTooltip ? format.encodeHTML : (s: string) => s;
 	return (input: unknown) => {
 		// Axis-trigger tooltips call the formatter once with an array of params
 		// (one per series). A single format code can't render the whole tooltip,
@@ -68,17 +75,17 @@ function makeFormatter(formatCode: string, language: Language): (input: unknown)
 		// pattern, where each series only has data on some categories).
 		if (Array.isArray(input)) {
 			const params = input as CallbackParams[];
-			const header = params[0]?.axisValueLabel ?? '';
+			const header = text(params[0]?.axisValueLabel ?? '');
 			const rows = params
 				.map((param) => {
 					const formatted = formatScalar(extractValue(param), formatCode, language);
 					if (!formatted) return '';
-					return `${param.marker ?? ''}${param.seriesName ? `${param.seriesName}: ` : ''}${formatted}`;
+					return `${param.marker ?? ''}${param.seriesName ? `${text(param.seriesName)}: ` : ''}${text(formatted)}`;
 				})
 				.filter(Boolean);
 			return [header, ...rows].filter(Boolean).join('<br/>');
 		}
-		return formatScalar(extractValue(input), formatCode, language);
+		return text(formatScalar(extractValue(input), formatCode, language));
 	};
 }
 
@@ -90,8 +97,12 @@ function makeFormatter(formatCode: string, language: Language): (input: unknown)
  * names a format code. `language` localizes month/weekday names in date codes.
  */
 export function applyFormatCodes<T>(config: T, language: Language = null): T {
+	return withFormatters(config, language);
+}
+
+function withFormatters<T>(config: T, language: Language, parentKey?: string): T {
 	if (Array.isArray(config)) {
-		return config.map((item) => applyFormatCodes(item, language)) as T;
+		return config.map((item) => withFormatters(item, language, parentKey)) as T;
 	}
 	if (config === null || typeof config !== 'object') return config;
 
@@ -103,9 +114,10 @@ export function applyFormatCodes<T>(config: T, language: Language = null): T {
 				value.startsWith(FMT_PREFIX) &&
 				value.length > FMT_PREFIX.length
 			) {
-				return [key, makeFormatter(value.slice(FMT_PREFIX.length), language)];
+				const isTooltip = parentKey === 'tooltip' && key === 'formatter';
+				return [key, makeFormatter(value.slice(FMT_PREFIX.length), language, isTooltip)];
 			}
-			return [key, applyFormatCodes(value, language)];
+			return [key, withFormatters(value, language, key)];
 		})
 	) as T;
 }

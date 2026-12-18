@@ -50,6 +50,7 @@ Details may differ, but these steps are required for all Docker deployments.
    | `EVIDENCE_BASIC_PASSWORD` | HTTP Basic Auth password                       | Yes\*     |
    | `${VAR}` references       | All variables referenced in `connection.yaml`  | Yes       |
    | `EVIDENCE_AUTH_DISABLED`  | Skip auth entirely on trusted private networks | -         |
+   | `EVIDENCE_ALLOWED_HOSTS`  | With auth disabled, the hostnames the site is opened under, comma-separated (e.g. `reports.example.com`) | -         |
    | `PORT`                    | Port the server listens on (default: 3000)     | -         |
    | `EVIDENCE_TELEMETRY_DISABLED` | Turn off the anonymous startup event and daily heartbeat ([details](/cli#telemetry)) | -         |
 
@@ -82,6 +83,6 @@ Self-hosted sites are protected by HTTP Basic Auth. The browser caches credentia
 
 To force all viewers to re-authenticate, change `EVIDENCE_BASIC_PASSWORD` and redeploy.
 
-For deployments only reachable over a trusted private network (VPN, Tailscale, internal VPC), set `EVIDENCE_AUTH_DISABLED=true` to skip authentication entirely.
+For deployments only reachable over a trusted private network (VPN, Tailscale, internal VPC), set `EVIDENCE_AUTH_DISABLED=true` to skip authentication entirely. The site then answers only requests addressed to an IP address, `localhost`, or a hostname listed in `EVIDENCE_ALLOWED_HOSTS`, so set it to the hostname people open the site under (for example `reports.example.com`).
 
 To authenticate users against your organization's identity provider, deploy `evidence serve` behind an authenticating reverse proxy — see [Authentication & SSO](/self-host/authentication).

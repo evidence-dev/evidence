@@ -1,4 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
+import { isIP } from 'node:net';
 
 /**
  * Explicit auth opt-out for trusted private networks. Only the exact values
@@ -60,15 +61,68 @@ export function isLoopbackHostHeader(header: string | null): boolean {
 	return LOOPBACK_HOSTNAMES.has(hostname) || hostname.endsWith('.localhost');
 }
 
+// host[:port] characters only: userinfo, paths and %-escapes would make the URL parser read a different host.
+const HOST_CHARS = /^[a-z0-9._:[\]-]+$/i;
+
+function hostnameOf(header: string | null): string | null {
+	if (!header || !HOST_CHARS.test(header)) return null;
+	let hostname: string;
+	try {
+		hostname = new URL(`http://${header}`).hostname;
+	} catch {
+		return null;
+	}
+	if (hostname.startsWith('.') || hostname.includes('..')) return null;
+	return hostname.endsWith('.') ? hostname.slice(0, -1) : hostname;
+}
+
+function allowedHosts(): string[] {
+	return (process.env.EVIDENCE_ALLOWED_HOSTS ?? '').split(',').flatMap((entry) => {
+		const trimmed = entry.trim();
+		const subdomains = trimmed.startsWith('.');
+		const hostname = hostnameOf(subdomains ? trimmed.slice(1) : trimmed);
+		if (!hostname) return [];
+		return [subdomains ? `.${hostname}` : hostname];
+	});
+}
+
+// Any other name could be pointed at this server by someone else's DNS. A leading dot covers subdomains.
+function isAllowedNetworkHost(hostname: string, allowed: string[]): boolean {
+	const bare = hostname.startsWith('[') ? hostname.slice(1, -1) : hostname;
+	if (isIP(bare)) return true;
+	if (hostname === 'localhost' || hostname.endsWith('.localhost')) return true;
+	return allowed.some((a) =>
+		a.startsWith('.') ? hostname === a.slice(1) || hostname.endsWith(a) : hostname === a
+	);
+}
+
+function blockedHost(hostname: string): Response {
+	return new Response(
+		`Blocked request. This host ("${hostname}") is not allowed. To allow it, add "${hostname}" to EVIDENCE_ALLOWED_HOSTS (comma-separated) and restart the server.`,
+		{ status: 403, headers: { 'X-Content-Type-Options': 'nosniff' } }
+	);
+}
+
 export function guardHost<A extends unknown[]>(
 	bindHost: string,
+	passwordRequired: boolean,
 	handler: (req: Request, ...rest: A) => Response | Promise<Response>
 ): (req: Request, ...rest: A) => Response | Promise<Response> {
-	if (!LOCAL_HOSTS.has(bindHost)) return handler;
-	return (req, ...rest) =>
-		isLoopbackHostHeader(req.headers.get('host'))
-			? handler(req, ...rest)
-			: new Response('Forbidden: unexpected Host header', { status: 403 });
+	if (LOCAL_HOSTS.has(bindHost)) {
+		return (req, ...rest) =>
+			isLoopbackHostHeader(req.headers.get('host'))
+				? handler(req, ...rest)
+				: new Response('Forbidden: unexpected Host header', { status: 403 });
+	}
+	if (passwordRequired) return handler;
+	const allowed = allowedHosts();
+	return (req, ...rest) => {
+		const hostname = hostnameOf(req.headers.get('host'));
+		if (hostname === null) {
+			return new Response('Forbidden: unexpected Host header', { status: 403 });
+		}
+		return isAllowedNetworkHost(hostname, allowed) ? handler(req, ...rest) : blockedHost(hostname);
+	};
 }
 
 /** Headers applied to every response in serve mode. */
