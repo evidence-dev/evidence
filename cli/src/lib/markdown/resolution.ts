@@ -7,7 +7,7 @@
  * (which predate this code) keep the legacy pages-scoped behavior.
  */
 
-import { VERSION } from '$cli/args';
+import { IS_DEV_BUILD, VERSION } from '$cli/args';
 import { compareVersions } from '$cli/version-check';
 
 /**
@@ -18,5 +18,5 @@ export const RELATIVE_RESOLUTION_MIN_CLI_VERSION = '0.4.6';
 
 /** Whether this CLI build resolves references with the new "from here / from root" model. */
 export function cliUsesRelativeResolution(): boolean {
-	return compareVersions(VERSION, RELATIVE_RESOLUTION_MIN_CLI_VERSION) >= 0;
+	return IS_DEV_BUILD || compareVersions(VERSION, RELATIVE_RESOLUTION_MIN_CLI_VERSION) >= 0;
 }

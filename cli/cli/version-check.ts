@@ -8,7 +8,7 @@ import { homedir } from 'os';
 import { join } from 'path';
 import { mkdir, readFile, writeFile } from 'fs/promises';
 import semver from 'semver';
-import { VERSION } from './args.ts';
+import { IS_DEV_BUILD, VERSION } from './args.ts';
 
 const EVD_DIR = join(homedir(), '.evd');
 const CACHE_FILE = join(EVD_DIR, 'version-cache.json');
@@ -157,6 +157,8 @@ export async function checkVersion(force = false): Promise<VersionCheckResult | 
  * long-running deployment (`serve`) keeps running instead of crash-looping.
  */
 export async function startupVersionCheck({ exitIfUnsupported = true } = {}): Promise<void> {
+	// An unversioned dev build would compare below every minimum and refuse to run.
+	if (IS_DEV_BUILD) return;
 	const result = await checkVersion();
 	if (!result) return;
 

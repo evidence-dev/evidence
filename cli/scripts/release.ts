@@ -2,13 +2,15 @@
 /**
  * CLI Publish Script
  *
- * Builds binaries and uploads to Vercel Blob under cli/v<VERSION>/. VERSION (in
- * cli/cli/args.ts) is the single source of truth; bump it to publish again.
- * Prereleases skip the `latest` pointer (see isPrerelease below).
+ * Builds binaries and uploads to Vercel Blob under cli/v<VERSION>/. VERSION comes
+ * from EVIDENCE_CLI_VERSION, which the CLI Release workflow computes from the
+ * changes since the last cli-v* tag; the build bakes the same value in.
+ * Prereleases skip the `latest` pointer (see isPrerelease below). `minimum` in
+ * version.json comes from cli/scripts/minimum-version.ts.
  *
  * Auto-loads BLOB_READ_WRITE_TOKEN from studio/.env.
  *
- * Usage:
+ * Usage (prefix each with EVIDENCE_CLI_VERSION=<version>):
  *   bun run cli/scripts/release.ts                 # Build all targets + upload
  *   bun run cli/scripts/release.ts --upload-only   # Skip build, just upload existing binaries
  *   bun run cli/scripts/release.ts --local         # Build + upload only for current platform
@@ -23,6 +25,7 @@ import { createHash } from 'crypto';
 import { put } from '@vercel/blob';
 import { platform, arch } from 'os';
 import semver from 'semver';
+import { MINIMUM_CLI_VERSION } from './minimum-version.ts';
 
 // --- Config ---
 
@@ -37,18 +40,19 @@ const CLI_DIR = join(import.meta.dir, '..');
 const DIST_DIR = join(CLI_DIR, 'dist');
 const ROOT_DIR = join(CLI_DIR, '..');
 
-// --- Read version from args.ts ---
+// --- Version ---
 
-const argsFile = readFileSync(join(CLI_DIR, 'cli', 'args.ts'), 'utf-8');
-const versionMatch = argsFile.match(/VERSION\s*=\s*'([^']+)'/);
-if (!versionMatch) {
-	console.error('Could not read VERSION from cli/args.ts');
+const VERSION = process.env.EVIDENCE_CLI_VERSION ?? '';
+if (!semver.valid(VERSION)) {
+	console.error(`EVIDENCE_CLI_VERSION must be a valid semver version, got "${VERSION}".`);
 	process.exit(1);
 }
-const VERSION = versionMatch[1];
 
-if (!semver.valid(VERSION)) {
-	console.error(`VERSION in cli/cli/args.ts is not valid semver: "${VERSION}"`);
+if (!semver.valid(MINIMUM_CLI_VERSION) || semver.gt(MINIMUM_CLI_VERSION, VERSION)) {
+	console.error(
+		`MINIMUM_CLI_VERSION (${MINIMUM_CLI_VERSION}) in cli/scripts/minimum-version.ts must be valid ` +
+			`semver and no higher than the version being released (${VERSION}).`
+	);
 	process.exit(1);
 }
 
@@ -196,8 +200,8 @@ for (const [target, path] of Object.entries(binaries)) {
 		// errors must not be misreported as an immutable-version collision.
 		if (/already exists/i.test(message)) {
 			console.error(
-				`  v${VERSION} is already published. Versions are immutable — bump VERSION ` +
-					`in cli/cli/args.ts, or pass --force to overwrite (recovery only).`
+				`  v${VERSION} is already published. Versions are immutable — release a new ` +
+					`version, or pass --force to overwrite (recovery only).`
 			);
 		}
 		console.error(message);
@@ -241,7 +245,6 @@ if (isPrerelease) {
 // In local mode, merge with existing version.json to preserve other platform URLs
 let existingBinaries: Record<string, string> = {};
 let existingChecksums: Record<string, string> = {};
-let minimumVersion = '0.1.0-alpha';
 
 if (localOnly) {
 	try {
@@ -250,11 +253,9 @@ if (localOnly) {
 			const existing = (await res.json()) as {
 				binaries?: Record<string, string>;
 				checksums?: Record<string, string>;
-				minimum?: string;
 			};
 			existingBinaries = existing.binaries ?? {};
 			existingChecksums = existing.checksums ?? {};
-			if (existing.minimum) minimumVersion = existing.minimum;
 		}
 	} catch {
 		// First release — no existing version.json
@@ -263,7 +264,7 @@ if (localOnly) {
 
 const versionJson = {
 	latest: VERSION,
-	minimum: minimumVersion,
+	minimum: MINIMUM_CLI_VERSION,
 	binaries: { ...existingBinaries, ...binaryUrls },
 	checksums: { ...existingChecksums, ...binaryChecksums }
 };

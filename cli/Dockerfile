@@ -1,6 +1,8 @@
 # Self-host `evidence serve` image.
 #
-# build:  docker build -t evidence-serve -f cli/Dockerfile .
+# build:  docker build --build-arg EVIDENCE_VERSION=<version> -t evidence-serve -f cli/Dockerfile .
+#         (<version> is a released CLI version, e.g. `latest` in
+#         https://gaamozau3jchzs3r.public.blob.vercel-storage.com/cli/version.json)
 # run:    docker run --rm -p 3000:3000 \
 #           -e EVIDENCE_BASIC_USER=reports \
 #           -e EVIDENCE_BASIC_PASSWORD=changeme \
@@ -19,11 +21,12 @@ RUN apt-get update \
 	&& apt-get install -y --no-install-recommends curl ca-certificates \
 	&& rm -rf /var/lib/apt/lists/*
 
-# Pinned version keeps rebuilds reproducible; bump with the CLI release.
-ARG EVIDENCE_VERSION=0.13.1
+# Required, so a rebuild never silently picks a different CLI; the release workflow passes it.
+ARG EVIDENCE_VERSION
 ARG TARGETARCH
 
 RUN set -e; \
+	if [ -z "$EVIDENCE_VERSION" ]; then echo "pass --build-arg EVIDENCE_VERSION=<released CLI version>" && exit 1; fi; \
 	case "$TARGETARCH" in \
 		amd64) target=linux-x64 ;; \
 		arm64) target=linux-arm64 ;; \

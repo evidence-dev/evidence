@@ -287,6 +287,8 @@ export default function adapter(options = {}) {
 				'vite'
 			];
 			if (opts.target) bunArgs.push(`--target=${TARGETS_MAP[opts.target]}`);
+			const version = process.env.EVIDENCE_CLI_VERSION;
+			if (version) bunArgs.push('--define', `__EVIDENCE_CLI_VERSION__=${JSON.stringify(version)}`);
 			bunArgs.push(entryPoint, '--outfile', outFile);
 			const result = spawnSync('bun', bunArgs, { stdio: 'inherit' });
 			if (result.status !== 0) throw new Error(`bun build exited with code ${result.status}`);

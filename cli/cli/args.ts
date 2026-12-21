@@ -10,7 +10,17 @@ import {
 } from './output.ts';
 import { INIT_WAREHOUSES, parseWarehouse, type InitWarehouse } from './init/connection-template.ts';
 
-export const VERSION = '0.13.1';
+// Set from EVIDENCE_CLI_VERSION at build time (vite.config.ts define + the adapter's
+// `bun build --define`); the release workflow computes it, so it is never committed.
+declare const __EVIDENCE_CLI_VERSION__: string | undefined;
+
+/** What source runs and builds without EVIDENCE_CLI_VERSION report. */
+export const DEV_VERSION = '0.0.0-dev';
+
+export const VERSION: string =
+	typeof __EVIDENCE_CLI_VERSION__ === 'string' ? __EVIDENCE_CLI_VERSION__ : DEV_VERSION;
+
+export const IS_DEV_BUILD = VERSION === DEV_VERSION;
 
 export const BANNER = `
   evidence
