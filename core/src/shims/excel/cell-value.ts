@@ -77,7 +77,14 @@ function toExcelDate(value: unknown): Date | null {
 	if (value instanceof Date) {
 		date = value;
 	} else if (typeof value === 'string' && !Number.isNaN(Date.parse(value))) {
-		date = new Date(standardizeDateString(value));
+		const wallTime = standardizeDateString(value);
+		// A local Date normalizes skipped DST hours (02:30 becomes 03:30).
+		// Read the warehouse clock directly in the UTC fields hucre writes.
+		if (typeof wallTime === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(wallTime)) {
+			const utc = new Date(wallTime + 'Z');
+			return utc.getUTCFullYear() >= 1900 ? utc : null;
+		}
+		date = new Date(wallTime);
 	} else {
 		return null;
 	}

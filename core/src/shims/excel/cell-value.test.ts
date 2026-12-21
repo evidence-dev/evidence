@@ -68,6 +68,21 @@ describe('toExcelCell', () => {
 		});
 	});
 
+	it.each(['2024-03-10T02:30:00Z', '2024-03-10 02:30:00', '2024-03-10T02:30:00+05:30'])(
+		'keeps %s even when the viewer skips that hour for daylight saving',
+		(value) => {
+			const previous = process.env.TZ;
+			try {
+				process.env.TZ = 'America/New_York';
+				const cell = toExcelCell(value, { columnType: 'date', fmt: 'yyyy-mm-dd hh:mm:ss' });
+				expect(cell.value).toEqual(new Date('2024-03-10T02:30:00Z'));
+			} finally {
+				if (previous === undefined) delete process.env.TZ;
+				else process.env.TZ = previous;
+			}
+		}
+	);
+
 	it('writes formats Excel cannot express as the report text', () => {
 		expect(toExcelCell('2024-05-10', { columnType: 'date', fmt: 'quarter' })).toEqual({
 			value: '2024-Q2',
