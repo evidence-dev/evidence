@@ -1,7 +1,16 @@
 import { z } from 'zod';
 
-// Color can be a hex string
-export const hexColorSchema = z.string().regex(/^#[0-9A-Fa-f]{6}$/);
+// Color can be a hex string. Messages never repeat the value: they reach server logs.
+export const hexColorSchema = z
+	.string({
+		error: ({ input }) => {
+			if (input === undefined) return undefined;
+			// `light: #f22e2e` reads as null: YAML takes the unquoted `#` for a comment.
+			const hint = input === null ? ' (an unquoted # starts a YAML comment)' : '';
+			return `Color values must be quoted hex strings, e.g. "#f22e2e"${hint}`;
+		}
+	})
+	.regex(/^#[0-9A-Fa-f]{6}$/, 'Colors must be 6-digit hex strings, e.g. "#f22e2e"');
 
 // Theme mode colors - each color has light and dark variants
 const themeColorSchema = z.object({
@@ -26,7 +35,10 @@ const colorScaleSchema = z.object({
 export const themeFontFamilySchema = z.enum(['sans-serif', 'serif', 'mono']);
 
 // CSS length, e.g. '0.5rem', '14px', '2em' (used by baseFontSize/sidebarFontSize).
-const cssLengthSchema = z.string().regex(/^\d*\.?\d+(px|rem|em)$/);
+const CSS_LENGTH_MESSAGE = "must be a CSS length like '14px' or '0.875rem'";
+const cssLengthSchema = z
+	.string({ error: CSS_LENGTH_MESSAGE })
+	.regex(/^\d*\.?\d+(px|rem|em)$/, CSS_LENGTH_MESSAGE);
 
 // Corner-radius token. A unitless value (number or numeric string) is
 // interpreted as rem — `1` → '1rem', `0.5` → '0.5rem' — or you can give an
@@ -49,14 +61,15 @@ export function normalizeRadius(value: string | number): string {
 	return '0.5rem';
 }
 
+const RADIUS_MESSAGE = "must be a non-negative number (rem) or a CSS length like '6px' or '0.5rem'";
 const radiusSchema = z
-	.union([z.number(), z.string()])
+	.union([z.number(), z.string()], { error: RADIUS_MESSAGE })
 	.refine(
 		(v) =>
 			typeof v === 'number'
 				? Number.isFinite(v) && v >= 0
 				: CSS_LENGTH_RE.test(v.trim()) || UNITLESS_RE.test(v.trim()),
-		{ message: "radius must be a non-negative number (rem) or a CSS length like '6px' or '0.5rem'" }
+		{ message: RADIUS_MESSAGE }
 	)
 	.transform((v) => normalizeRadius(v));
 

@@ -61,6 +61,8 @@ theme:
 ---
 ```
 
+Put quotes around colors, and write them as six-digit hex codes. Without quotes, YAML treats everything after the `#` as a comment and the color is lost. The editor and `evidence validate` report an error for any invalid or empty value under `theme:`, and a warning for any key that doesn't exist.
+
 ### `downloads`
 
 Controls the **Download PDF**, **Download Image**, **Download Data**, and **Generate Excel Report** options in the published page's menu. All are shown by default.

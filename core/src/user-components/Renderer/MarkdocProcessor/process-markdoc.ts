@@ -7,6 +7,7 @@ import { defaultDialect, type SqlDialect } from '../../../sql-dialect';
 import { validateDeprecatedFrontmatterKeys } from '../../validators/validateDeprecatedFrontmatter';
 import { validateWorkflowFrontmatter } from '../../validators/validateWorkflowFrontmatter';
 import { validateInvalidIconName } from '../../validators/validateInvalidIconName';
+import { validateThemeFrontmatter } from '../../validators/validateThemeFrontmatter';
 import { isAgentPath } from '../../agent-path';
 import { registerFiltersFromAST } from './register-filters';
 import { config as markdocConfig } from '../../../markdoc/config';
@@ -992,6 +993,9 @@ export function validate(
 	const invalidIconErrors = isAgentFile
 		? []
 		: validateInvalidIconName(rawFrontmatter, validationContext);
+	const themeFrontmatterErrors = isAgentFile
+		? []
+		: validateThemeFrontmatter(rawFrontmatter, validationContext);
 	// Enum/type checks against a VARIABLE value are guaranteed false positives
 	// in both spellings: a template string (`type="{{$tone}}"` → Got '{{…}}')
 	// and an unquoted variable (`type=$tone` → Got '[object Object]', because
@@ -1019,6 +1023,7 @@ export function validate(
 		...deprecatedFrontmatterErrors,
 		...workflowFrontmatterErrors,
 		...invalidIconErrors,
+		...themeFrontmatterErrors,
 		...yamlErrors,
 		...validateSharedComponentInputs(
 			ast,
