@@ -92,7 +92,7 @@ export const projectRootPageFrontmatterSchema = z.object({
 		.optional()
 		.catch(undefined)
 		.describe(
-			'One-line summary of this custom component, surfaced in editor autocomplete. Only meaningful when `type: component`.'
+			'What this page or custom component is for. A page description is shown to AI agents in search results; a component description appears in editor autocomplete.'
 		),
 	attributes: z
 		.record(z.string(), z.unknown())
