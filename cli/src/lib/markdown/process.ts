@@ -14,6 +14,7 @@ import { Filters, type SerializedFilters } from '@evidence/core/Filters.svelte';
 import { InlineQueries } from '@evidence/core/user-components/common/inline-queries';
 import type { ValidationContext } from '@evidence/core/user-components/validators/types';
 import type { Metadata } from '@evidence/core/metadata/Metadata.svelte';
+import { MetricsCatalog } from '@evidence/core/metrics/metrics-catalog';
 import { InlineQueryMetadata } from '@evidence/core/metadata/inline-query-metadata.svelte';
 import type { QueryService } from '@evidence/core/user-components/interfaces/query-service';
 import type { TranslationMap } from '@evidence/core/types/translations';
@@ -51,6 +52,8 @@ export interface ProcessOptions {
 	 * frontmatter's `attributes` block defines the schema.
 	 */
 	customComponents?: Record<string, string>;
+	/** Raw `metrics/*.yaml` content keyed by path. Metric validators are skipped when omitted. */
+	metricFiles?: Record<string, string>;
 	/** When present, table/column/SQL validators run; when omitted they're skipped. */
 	metadata?: Metadata;
 	/** When present, the page's ```sql blocks are introspected (one warehouse
@@ -132,6 +135,7 @@ export async function process(markdown: string, options: ProcessOptions = {}): P
 		filters,
 		inlineQueries,
 		inlineQueryMetadata,
+		metricsCatalog: options.metricFiles ? new MetricsCatalog(options.metricFiles) : undefined,
 		trees: undefined,
 		dialect,
 		basePath: options.basePath,

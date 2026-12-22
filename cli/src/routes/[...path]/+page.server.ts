@@ -158,6 +158,8 @@ export const load: PageServerLoad = async ({ params, url, cookies, setHeaders, p
 			connectionType,
 			partials,
 			customComponents,
+			// Serve shows errors to viewers in place of the component, so new checks could break live pages.
+			metricFiles: isServe ? undefined : metricFiles,
 			basePath,
 			useRelativeResolution,
 			translations,

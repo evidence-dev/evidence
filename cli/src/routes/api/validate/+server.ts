@@ -17,6 +17,7 @@ import {
 	discoverProjectSqlFiles,
 	discoverProjectPartials,
 	discoverProjectComponents,
+	discoverProjectMetricFiles,
 	projectRootRelativePath,
 	type MarkdownFile
 } from '$lib/markdown/files.server';
@@ -93,6 +94,7 @@ export const GET: RequestHandler = async ({ url }) => {
 			? discoverProjectComponents(cwd)
 			: Promise.resolve({} as Record<string, string>)
 	]);
+	const metricFiles = await discoverProjectMetricFiles(cwd);
 
 	// Include home file if it wasn't already discovered
 	const allFiles = [...markdownFiles];
@@ -158,6 +160,7 @@ export const GET: RequestHandler = async ({ url }) => {
 				sqlFiles,
 				partials,
 				customComponents,
+				metricFiles,
 				connectionType: connectionType ?? undefined,
 				metadata,
 				queryService,

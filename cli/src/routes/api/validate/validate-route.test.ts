@@ -81,3 +81,51 @@ describe('validate route — error counting', () => {
 		expect(result.errorCount).toBe(2);
 	});
 });
+
+describe('validate route — metrics', () => {
+	const PAGE_QUERY = '```sql recent_orders\nselect * from orders where year = 2026\n```\n\n';
+	const table = (attributes: string, metric = 'revenue') =>
+		`{% table ${attributes} %}\n{% dimension value="region" /%}\n{% measure metric="${metric}" /%}\n{% /table %}\n`;
+
+	async function writeMetrics(source: string) {
+		await mkdir(path.join(projectDir, 'metrics', 'sales'), { recursive: true });
+		await writeFile(
+			path.join(projectDir, 'metrics', 'sales', 'orders.yaml'),
+			`name: orders\n${source}\nmetrics:\n  revenue:\n    sql: sum(amount)\n`
+		);
+	}
+
+	async function errorIds() {
+		const result = await validate();
+		return result.files.flatMap((f) => f.errors.map((e) => e.id));
+	}
+
+	it('reports a table whose data= differs from its metric base', async () => {
+		await writeMetrics('base: orders');
+		await writePage(PAGE_QUERY + table('data="recent_orders"'));
+
+		expect(await errorIds()).toEqual(['table-measure-data-mismatch']);
+	});
+
+	it('reports a metric that is not defined', async () => {
+		await writeMetrics('base: orders');
+		await writePage(table('data="orders"', 'revenu'));
+
+		expect(await errorIds()).toEqual(['invalid-metric']);
+	});
+
+	it.each([
+		['data= matches the metric base', 'base: orders', table('data="orders"')],
+		['the table only uses metrics', 'base: orders', table('')],
+		[
+			'the metric uses base_sql',
+			'base_sql: select * from orders',
+			PAGE_QUERY + table('data="recent_orders"')
+		]
+	])('passes when %s', async (_, source, page) => {
+		await writeMetrics(source);
+		await writePage(page);
+
+		expect(await errorIds()).toEqual([]);
+	});
+});
