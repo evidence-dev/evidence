@@ -27,17 +27,9 @@ export function validateThemeFrontmatter(
 	context?: ValidationContext
 ): ValidateError[] {
 	if (!context?.useRelativeResolution || !rawFrontmatter) return [];
-	const theme = loadTheme(rawFrontmatter);
-	if (theme === undefined || theme === INHERIT) return [];
-
-	const issues: ThemeIssue[] = [];
-	collectIssues(themeOverridesSchema, theme, ['theme'], issues);
-	if (issues.length === 0) return [];
-
+	const theme = (loadYaml(rawFrontmatter) as Record<string, unknown> | null | undefined)?.theme;
 	const lines = rawFrontmatter.split(/\r?\n/);
-	const lineByPath = indexLines(lines);
-	return issues.map(({ id, level, path, message }) => {
-		const index = findLine(lineByPath, path);
+	return locateIssues(theme, ['theme'], lines).map(({ id, level, message, index }) => {
 		// The opening `---` is editor line 0, so frontmatter line i is editor line i + 1.
 		const editorLine = index + 1;
 		return {
@@ -52,14 +44,66 @@ export function validateThemeFrontmatter(
 	});
 }
 
-function loadTheme(rawFrontmatter: string): unknown {
+export type ThemeFileIssue = {
+	level: 'error' | 'warning';
+	message: string;
+	/** Dotted path, e.g. `colors.base.light`. */
+	path: string;
+	/** 1-based line. */
+	line: number;
+};
+
+/**
+ * The page `theme:` checks, for a whole `theme.yaml`. Only what the theme schema rejects is an
+ * error, because errors block publishing; values it drops are warnings.
+ */
+export function validateThemeFile(content: string): ThemeFileIssue[] {
+	let parsed: unknown;
 	try {
-		const parsed = yaml.load(rawFrontmatter, { schema: yamlSchema });
-		return (parsed as Record<string, unknown> | null | undefined)?.theme;
+		parsed = yaml.load(content);
+	} catch (err) {
+		const { reason, message, mark } = err as yaml.YAMLException;
+		return [{ level: 'error', message: reason ?? message, path: '', line: (mark?.line ?? 0) + 1 }];
+	}
+	// An empty file inherits everything.
+	if (parsed === null || parsed === undefined) return [];
+
+	const rejected = new Set(
+		themeOverridesSchema.safeParse(parsed).error?.issues.map((issue) => issue.path.join('.'))
+	);
+	return locateIssues(loadYaml(content), [], content.split(/\r?\n/)).map(
+		({ message, path, index }) => ({
+			level: rejected.has(path.join('.')) ? 'error' : 'warning',
+			message,
+			path: path.join('.'),
+			line: index + 1
+		})
+	);
+}
+
+function loadYaml(source: string): unknown {
+	try {
+		return yaml.load(source, { schema: yamlSchema });
 	} catch {
 		return undefined;
 	}
 }
+
+/** Problems in `theme`, each with the index of the source line it sits on. */
+function locateIssues(
+	theme: unknown,
+	root: Path,
+	lines: string[]
+): (ThemeIssue & { index: number })[] {
+	if (theme === undefined || theme === INHERIT) return [];
+	const issues: ThemeIssue[] = [];
+	collectIssues(themeOverridesSchema, theme, root, issues);
+	if (issues.length === 0) return [];
+	const lineByPath = indexLines(lines);
+	return issues.map((issue) => ({ ...issue, index: findLine(lineByPath, issue.path) }));
+}
+
+const pathLabel = (path: Path) => path.join('.') || 'theme.yaml';
 
 function collectIssues(schema: z.ZodType, value: unknown, path: Path, issues: ThemeIssue[]) {
 	const inner = unwrap(schema);
@@ -73,7 +117,7 @@ function collectIssues(schema: z.ZodType, value: unknown, path: Path, issues: Th
 		if (inner === hexColorSchema) return invalid(errorMessage(inner, null));
 		const fix =
 			inner instanceof z.ZodObject ? `Set one of: ${keyList(inner)}` : 'Set a value or remove it';
-		return invalid(`${path.join('.')} is empty. ${fix}`);
+		return invalid(`${pathLabel(path)} is empty. ${fix}`);
 	}
 
 	if (inner instanceof z.ZodObject) {
@@ -83,7 +127,7 @@ function collectIssues(schema: z.ZodType, value: unknown, path: Path, issues: Th
 			if (unwrap(mode) instanceof z.ZodArray) return collectIssues(mode, value, path, issues);
 		}
 		if (typeof value !== 'object' || Array.isArray(value)) {
-			invalid(`${path.join('.')} must be a block with keys: ${keyList(inner)}`);
+			invalid(`${pathLabel(path)} must be a block with keys: ${keyList(inner)}`);
 			return;
 		}
 		for (const [key, child] of Object.entries(value)) {
@@ -94,7 +138,7 @@ function collectIssues(schema: z.ZodType, value: unknown, path: Path, issues: Th
 					id: 'frontmatter-unknown-theme-key',
 					level: 'warning',
 					path: [...path, key],
-					message: `Unknown key "${key}" in ${path.join('.')}. Valid keys: ${keyList(inner)}`
+					message: `Unknown key "${key}" in ${pathLabel(path)}. Valid keys: ${keyList(inner)}`
 				});
 			}
 		}
@@ -103,7 +147,9 @@ function collectIssues(schema: z.ZodType, value: unknown, path: Path, issues: Th
 
 	if (inner instanceof z.ZodArray) {
 		if (!Array.isArray(value)) {
-			invalid(`${path.join('.')} must be a list of quoted hex colors, e.g. ["#f22e2e", "#1e40af"]`);
+			invalid(
+				`${pathLabel(path)} must be a list of quoted hex colors, e.g. ["#f22e2e", "#1e40af"]`
+			);
 			return;
 		}
 		value.forEach((item, i) =>
@@ -114,7 +160,7 @@ function collectIssues(schema: z.ZodType, value: unknown, path: Path, issues: Th
 
 	const message = errorMessage(inner, value);
 	if (!message) return;
-	if (inner !== hexColorSchema) return invalid(`${path.join('.')}: ${message}`);
+	if (inner !== hexColorSchema) return invalid(`${pathLabel(path)}: ${message}`);
 	invalid(typeof value === 'string' ? `${message} (got "${value}")` : message);
 }
 

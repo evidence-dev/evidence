@@ -33,7 +33,7 @@ Usage: evidence <command> [options]
 Develop
   init        Scaffold a new Evidence project
   dev         Start the local development server
-  validate    Validate project markdown
+  validate    Validate project pages and theme.yaml
   migrate     Convert a legacy Evidence project to Core syntax
 
 Deploy

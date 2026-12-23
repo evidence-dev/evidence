@@ -16,13 +16,17 @@ pages: ./pages
 
 type ValidateResponse = {
 	valid: boolean;
+	fileCount: number;
 	errorCount: number;
 	warningCount: number;
-	files: { path: string; errors: { severity: string; id?: string }[] }[];
+	files: {
+		path: string;
+		errors: { severity: string; line: number; message: string; id?: string }[];
+	}[];
 };
 
-async function validate(): Promise<ValidateResponse> {
-	const response = await GET({ url: new URL('http://localhost/api/validate') } as never);
+async function validate(query = ''): Promise<ValidateResponse> {
+	const response = await GET({ url: new URL(`http://localhost/api/validate${query}`) } as never);
 	return response.json();
 }
 
@@ -127,5 +131,42 @@ describe('validate route — metrics', () => {
 		await writePage(page);
 
 		expect(await errorIds()).toEqual([]);
+	});
+});
+
+describe('validate route — theme.yaml', () => {
+	async function validateTheme(theme: string, query?: string) {
+		await writePage('# Hello\n');
+		await writeFile(path.join(projectDir, 'theme.yaml'), theme);
+		const result = await validate(query);
+		const errors = result.files.find((f) => f.path === 'theme.yaml')?.errors;
+		return { ...result, theme: errors?.map((e) => [e.severity, e.line]) };
+	}
+
+	it('warns about unknown keys and ignored values, and still passes', async () => {
+		const result = await validateTheme('shadow: 1\ndepth: flatt\n');
+
+		expect(result).toMatchObject({ valid: true, fileCount: 2, errorCount: 0, warningCount: 2 });
+		expect(result.theme).toEqual([
+			['warning', 1],
+			['warning', 2]
+		]);
+	});
+
+	it.each([
+		['a color that blocks publishing', 'colors:\n  base:\n    light: #ffffff\n', 3],
+		['broken YAML', 'colors:\n  base: "x": y\n', 2]
+	])('fails on %s', async (_, theme, line) => {
+		const result = await validateTheme(theme);
+
+		expect(result.valid).toBe(false);
+		expect(result.theme).toEqual([['error', line]]);
+	});
+
+	it('is left out when validating a single page', async () => {
+		const result = await validateTheme('depth: flatt\n', '?path=home.md');
+
+		expect(result).toMatchObject({ valid: true, fileCount: 1, warningCount: 0 });
+		expect(result.theme).toBeUndefined();
 	});
 });

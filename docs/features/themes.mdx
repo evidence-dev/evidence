@@ -32,6 +32,8 @@ A value set at one level overrides the levels above it. Leave a value out (or de
 
 `theme.yaml` lives at the project root, next to `evidence.config.yaml`. Colors take separate `light` and `dark` variants as 6-digit hex. A key present here **overrides** your organization's theme; **delete a key to inherit it** from the org.
 
+The editor and `evidence validate` report problems in this file. An error, such as an invalid `base` color, must be fixed before you can publish. A warning marks a value or key that Evidence ignores, such as `depth: flatt`.
+
 ```yaml
 # Theme Configuration
 # Docs: https://docs.evidence.studio/features/themes

@@ -1,5 +1,5 @@
 /**
- * Validate all markdown files in the project.
+ * Validate the project's markdown files and theme.yaml.
  * Returns structured JSON with validation errors for each file.
  *
  * Loads warehouse metadata when available (connection.yaml or an authenticated
@@ -7,6 +7,8 @@
  * syntax-only — see loadMetadata.
  */
 
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import {
@@ -33,6 +35,7 @@ import { loadProjectConfig } from '$cli/project-config/load-config';
 import { loadCredentials } from '$lib/auth/credentials.server';
 import { ServerQueryService, type ConnectionType } from '$lib/server/ServerQueryService';
 import { resolveConnection } from '$lib/server/run-query';
+import { validateThemeFile } from '@evidence/core/user-components/validators/validateThemeFrontmatter';
 import { Metadata } from '@evidence/core/metadata/Metadata.svelte';
 import type { WarehouseMode } from '@evidence/core/connectors/warehouse-mode';
 import pc from 'picocolors';
@@ -217,9 +220,16 @@ export const GET: RequestHandler = async ({ url }) => {
 		}
 	}
 
+	const themeResult = targetPath ? undefined : await validateTheme(cwd);
+	if (themeResult) {
+		files.push(themeResult);
+		totalErrors += themeResult.errors.filter((e) => e.severity === 'error').length;
+		totalWarnings += themeResult.errors.filter((e) => e.severity === 'warning').length;
+	}
+
 	return json({
 		valid: totalErrors === 0,
-		fileCount: filesToValidate.length,
+		fileCount: files.length,
 		errorCount: totalErrors,
 		warningCount: totalWarnings,
 		mode,
@@ -227,6 +237,25 @@ export const GET: RequestHandler = async ({ url }) => {
 		files
 	});
 };
+
+async function validateTheme(cwd: string): Promise<FileResult | undefined> {
+	let content: string;
+	try {
+		content = await readFile(path.join(cwd, 'theme.yaml'), 'utf-8');
+	} catch (e) {
+		if ((e as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+		throw e;
+	}
+	return {
+		path: 'theme.yaml',
+		errors: validateThemeFile(content).map(({ level, message, line }) => ({
+			line,
+			endLine: line,
+			severity: level,
+			message
+		}))
+	};
+}
 
 /**
  * Resolve warehouse metadata. Prefers a local connection.yaml (offline), else
