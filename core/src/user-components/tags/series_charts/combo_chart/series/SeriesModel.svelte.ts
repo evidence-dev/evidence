@@ -4,8 +4,8 @@ import type { SeriesProps } from './Series.svelte';
 import { generateSeriesConfig, type SeriesConfigOptions } from './seriesConfig';
 import { getSeriesSourceRows, setSeriesSourceRows } from './series-source-rows';
 import {
+	originalAtDataIndex,
 	transformToPercentageStack,
-	getOriginalValue,
 	type PercentageSeriesOption
 } from './percentageStack';
 import { formatValue } from '../../../../formatValue';
@@ -324,13 +324,7 @@ export class SeriesModel {
 			// Create tooltip valueFormatter based on whether we're doing percentage stacking
 			const tooltipValueFormatter = isPercentageStack
 				? (value: unknown, dataIndex: number) => {
-						// Get the x-value from the data to look up the original value
-						const dataArray = (c as PercentageSeriesOption).data as unknown[][];
-						const xValue = dataArray?.[dataIndex]?.[0];
-						const originalValue =
-							typeof xValue === 'string' || typeof xValue === 'number' || xValue instanceof Date
-								? getOriginalValue(c, xValue)
-								: undefined;
+						const originalValue = originalAtDataIndex(c, dataIndex);
 
 						// Format percentage
 						const percentStr = formatValue(
