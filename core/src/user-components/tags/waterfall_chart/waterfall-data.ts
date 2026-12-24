@@ -330,6 +330,20 @@ export function getWaterfallExtent(
 }
 
 /**
+ * Range that auto formats scale to: the size of the visible span, so the ticks
+ * of a fit-to-data axis stay distinct when the values sit far from zero.
+ */
+export function getWaterfallFormatRange(
+	steps: readonly WaterfallStep[],
+	options: { includeZero?: boolean } = {}
+): { min: number; max: number } {
+	const { min, max } = getWaterfallExtent(steps, options);
+	const span = max - min;
+	// Not the extent's own min: it would scale the labels by the total's size.
+	return { min: 0, max: span > 0 ? span : Math.abs(max) };
+}
+
+/**
  * Text shown on a bar. Changes carry an explicit sign so a bridge reads as
  * "+300 / -200 / 1,250" at a glance; totals are plain values.
  */
