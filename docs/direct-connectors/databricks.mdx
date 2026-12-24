@@ -205,6 +205,8 @@ RETURN region = session.app_user_email;
 ALTER TABLE analytics.orders SET ROW FILTER analytics.rls_by_email ON (owner_email);
 ```
 
+Because row filters trust these variables, Evidence only runs a single read-only query (`SELECT`, `WITH`, `SHOW` or `DESCRIBE`) on a Databricks connection. Statements that could change the session, such as `SET`, `DECLARE`, `EXECUTE IMMEDIATE`, `USE`, a `BEGIN … END` script block or several statements in one query, are refused with an error. If a viewer's mapped value (for example their name) contains `${`, which Databricks would replace with a configuration value, their queries are refused too.
+
 ## Security Considerations
 
 Evidence executes queries against your Databricks workspace. Take pragmatic steps to protect it against misuse, whether accidental or malicious.

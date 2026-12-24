@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import SandboxFrame from './SandboxFrame.svelte';
+import { getSandboxFrameCapture } from './png-capture-registry';
 
 /**
  * Component-level test for the parent-side base. The bigger surface
@@ -88,6 +89,12 @@ describe('SandboxFrame rendering', () => {
 		expect(srcdoc).toContain('<div id="evidence-custom"></div>');
 	});
 
+	it('embeds the frame instanceId on the srcdoc body so bootSandbox can tag its initial ready', () => {
+		const iframe = mountFrame({ instanceId: 'inst-42' });
+		const srcdoc = iframe.getAttribute('srcdoc') ?? '';
+		expect(srcdoc).toContain('<body data-instance-id="inst-42">');
+	});
+
 	it('renders no iframe before origin is set, then renders one on mount', () => {
 		// Before mount the wrapper div exists but the iframe is gated on srcdoc
 		// (which derives from origin which is set in onMount).
@@ -137,8 +144,16 @@ describe('SandboxFrame rendering', () => {
 			type: 'rendered'
 		};
 		const iframe = target!.querySelector('iframe') as HTMLIFrameElement;
-		const ev1 = new MessageEvent('message', { data: stale, source: iframe.contentWindow });
-		const ev2 = new MessageEvent('message', { data: stale, source: iframe.contentWindow });
+		const ev1 = new MessageEvent('message', {
+			data: stale,
+			origin: 'null',
+			source: iframe.contentWindow
+		});
+		const ev2 = new MessageEvent('message', {
+			data: stale,
+			origin: 'null',
+			source: iframe.contentWindow
+		});
 		window.dispatchEvent(ev1);
 		window.dispatchEvent(ev2);
 		flushSync();
@@ -251,7 +266,7 @@ describe('SandboxFrame rendering', () => {
 		clearSpy.mockRestore();
 	});
 
-	it('re-handshakes on a second `ready` (iframe reload) instead of bailing out', () => {
+	it('re-handshakes on a second `ready` (iframe reload) instead of bailing out', async () => {
 		// Self-healing handshake. An iframe reloads whenever the browser
 		// re-parents it — the editor's virtualized preview does this on
 		// navigation — and re-announces `ready` from the fresh document. The
@@ -272,12 +287,18 @@ describe('SandboxFrame rendering', () => {
 		Object.defineProperty(iframe, 'contentWindow', { value: contentWindow, configurable: true });
 		const ready = { source: 'evidence-test-sandbox', v: 1, instanceId: 'inst-1', type: 'ready' };
 
-		window.dispatchEvent(new MessageEvent('message', { data: ready, source: contentWindow }));
+		window.dispatchEvent(
+			new MessageEvent('message', { data: ready, origin: 'null', source: contentWindow })
+		);
 		flushSync();
 		expect(connects).toHaveLength(1);
 
-		// Reload: the iframe boots a fresh document and posts `ready` again.
-		window.dispatchEvent(new MessageEvent('message', { data: ready, source: contentWindow }));
+		// DOM re-parenting reload.
+		document.body.appendChild(target!);
+		await new Promise((r) => setTimeout(r, 0));
+		window.dispatchEvent(
+			new MessageEvent('message', { data: ready, origin: 'null', source: contentWindow })
+		);
 		flushSync();
 		expect(connects).toHaveLength(2);
 	});
@@ -291,7 +312,9 @@ describe('SandboxFrame rendering', () => {
 		const contentWindow = { postMessage } as unknown as Window;
 		Object.defineProperty(iframe, 'contentWindow', { value: contentWindow, configurable: true });
 		const ready = { source: 'evidence-test-sandbox', v: 1, instanceId: 'inst-1', type: 'ready' };
-		window.dispatchEvent(new MessageEvent('message', { data: ready, source: contentWindow }));
+		window.dispatchEvent(
+			new MessageEvent('message', { data: ready, origin: 'null', source: contentWindow })
+		);
 		flushSync();
 
 		const [, , transfer] = postMessage.mock.calls[0] as [unknown, string, MessagePort[]];
@@ -307,5 +330,260 @@ describe('SandboxFrame rendering', () => {
 
 		// Cancelable: a dialog around the block can preventDefault() so the page's clear-on-Escape stands down.
 		expect(keys).toEqual(['Escape:true']);
+	});
+
+	it('rejects ready messages when event.origin is not the opaque "null" origin', () => {
+		const connects: number[] = [];
+		const iframe = mountFrame({
+			source: 'evidence-test-sandbox',
+			version: 1,
+			instanceId: 'inst-1',
+			onConnect: () => connects.push(1)
+		});
+		const postMessage = vi.fn();
+		const contentWindow = { postMessage } as unknown as Window;
+		Object.defineProperty(iframe, 'contentWindow', { value: contentWindow, configurable: true });
+		const ready = { source: 'evidence-test-sandbox', v: 1, instanceId: 'inst-1', type: 'ready' };
+
+		window.dispatchEvent(
+			new MessageEvent('message', {
+				data: ready,
+				origin: 'https://evil.example',
+				source: contentWindow
+			})
+		);
+		window.dispatchEvent(
+			new MessageEvent('message', { data: ready, origin: '', source: contentWindow })
+		);
+		flushSync();
+
+		expect(connects).toHaveLength(0);
+		expect(postMessage).not.toHaveBeenCalled();
+	});
+
+	it('rejects ready messages whose instanceId does not match the frame instanceId', () => {
+		const connects: number[] = [];
+		const iframe = mountFrame({
+			source: 'evidence-test-sandbox',
+			version: 1,
+			instanceId: 'inst-1',
+			onConnect: () => connects.push(1)
+		});
+		const postMessage = vi.fn();
+		const contentWindow = { postMessage } as unknown as Window;
+		Object.defineProperty(iframe, 'contentWindow', { value: contentWindow, configurable: true });
+
+		// Missing instanceId or another frame's instanceId must both be rejected.
+		window.dispatchEvent(
+			new MessageEvent('message', {
+				data: { source: 'evidence-test-sandbox', v: 1, instanceId: '', type: 'ready' },
+				origin: 'null',
+				source: contentWindow
+			})
+		);
+		window.dispatchEvent(
+			new MessageEvent('message', {
+				data: { source: 'evidence-test-sandbox', v: 1, instanceId: 'inst-other', type: 'ready' },
+				origin: 'null',
+				source: contentWindow
+			})
+		);
+		flushSync();
+
+		expect(connects).toHaveLength(0);
+		expect(postMessage).not.toHaveBeenCalled();
+	});
+
+	it('rejects MessagePort messages whose instanceId does not match the frame instanceId', async () => {
+		const received: unknown[] = [];
+		const queryHandler = vi.fn(() => ({ rows: [{ ok: true }] }));
+		const iframe = mountFrame({
+			source: 'evidence-test-sandbox',
+			version: 1,
+			instanceId: 'inst-1',
+			onMessage: (msg: unknown) => received.push(msg),
+			requestHandlers: { query: queryHandler }
+		});
+		const postMessage = vi.fn();
+		const contentWindow = { postMessage } as unknown as Window;
+		Object.defineProperty(iframe, 'contentWindow', { value: contentWindow, configurable: true });
+		const ready = { source: 'evidence-test-sandbox', v: 1, instanceId: 'inst-1', type: 'ready' };
+		window.dispatchEvent(
+			new MessageEvent('message', { data: ready, origin: 'null', source: contentWindow })
+		);
+		flushSync();
+
+		const [, , transfer] = postMessage.mock.calls[0] as [unknown, string, MessagePort[]];
+		const sandboxPort = transfer[0];
+
+		sandboxPort.postMessage({
+			source: 'evidence-test-sandbox',
+			v: 1,
+			instanceId: 'inst-other',
+			type: 'custom-signal'
+		});
+		sandboxPort.postMessage({
+			source: 'evidence-test-sandbox',
+			v: 1,
+			instanceId: 'inst-other',
+			type: 'rpc-request',
+			requestId: 'req-spoofed',
+			kind: 'query',
+			payload: { name: 'orders' }
+		});
+		await new Promise((r) => setTimeout(r, 20));
+
+		expect(received).toEqual([]);
+		expect(queryHandler).not.toHaveBeenCalled();
+
+		// Matching instanceId still works.
+		sandboxPort.postMessage({
+			source: 'evidence-test-sandbox',
+			v: 1,
+			instanceId: 'inst-1',
+			type: 'custom-signal'
+		});
+		for (let i = 0; i < 50 && received.length === 0; i++) {
+			await new Promise((r) => setTimeout(r, 5));
+		}
+		expect(received).toHaveLength(1);
+	});
+
+	it('tears down the MessageChannel/RPC and blocks re-handshake if the iframe navigates away after handshaking, while allowing legitimate DOM-reparent reloads', async () => {
+		const connects: number[] = [];
+		const queryHandler = vi.fn(async () => ({ rows: [{ id: 1 }] }));
+		const iframe = mountFrame({
+			source: 'evidence-test-sandbox',
+			version: 1,
+			instanceId: 'inst-1',
+			onConnect: () => connects.push(1),
+			requestHandlers: { query: queryHandler }
+		});
+		const postMessage = vi.fn();
+		const contentWindow = { postMessage } as unknown as Window;
+		Object.defineProperty(iframe, 'contentWindow', { value: contentWindow, configurable: true });
+		const ready = { source: 'evidence-test-sandbox', v: 1, instanceId: 'inst-1', type: 'ready' };
+
+		// Flush jsdom's initial async `<iframe srcdoc>` load before handshaking.
+		await new Promise((r) => setTimeout(r, 10));
+		window.dispatchEvent(
+			new MessageEvent('message', { data: ready, origin: 'null', source: contentWindow })
+		);
+		flushSync();
+		expect(connects).toHaveLength(1);
+
+		document.body.appendChild(target!);
+		await new Promise((r) => setTimeout(r, 10));
+		window.dispatchEvent(
+			new MessageEvent('message', { data: ready, origin: 'null', source: contentWindow })
+		);
+		flushSync();
+		expect(connects).toHaveLength(2);
+
+		const [, , transfer] = postMessage.mock.calls[1] as [unknown, string, MessagePort[]];
+		const sandboxPort = transfer[0];
+		const sandboxInbox: unknown[] = [];
+		sandboxPort.onmessage = (event) => sandboxInbox.push(event.data);
+
+		sandboxPort.postMessage({
+			source: 'evidence-test-sandbox',
+			v: 1,
+			instanceId: 'inst-1',
+			type: 'rpc-request',
+			requestId: 'req-1',
+			kind: 'query',
+			payload: { name: 'orders' }
+		});
+		for (let i = 0; i < 50 && sandboxInbox.length === 0; i++) {
+			await new Promise((r) => setTimeout(r, 5));
+		}
+		expect(queryHandler).toHaveBeenCalledTimes(1);
+		expect(sandboxInbox[0]).toMatchObject({
+			type: 'rpc-response',
+			requestId: 'req-1',
+			ok: true,
+			result: { rows: [{ id: 1 }] }
+		});
+
+		iframe.dispatchEvent(new Event('load'));
+		window.dispatchEvent(
+			new MessageEvent('message', {
+				data: ready,
+				origin: 'https://evil.example',
+				source: contentWindow
+			})
+		);
+		window.dispatchEvent(
+			new MessageEvent('message', { data: ready, origin: 'null', source: contentWindow })
+		);
+		flushSync();
+
+		expect(connects).toHaveLength(2);
+
+		sandboxPort.postMessage({
+			source: 'evidence-test-sandbox',
+			v: 1,
+			instanceId: 'inst-1',
+			type: 'rpc-request',
+			requestId: 'req-2',
+			kind: 'query',
+			payload: { name: 'orders' }
+		});
+		await new Promise((r) => setTimeout(r, 20));
+		expect(queryHandler).toHaveBeenCalledTimes(1);
+	});
+
+	it('validates capture-png RPC replies in requestPng and rejects non-PNG or external URLs', async () => {
+		const validPng =
+			'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+		const iframe = mountFrame({
+			source: 'evidence-test-sandbox',
+			version: 1,
+			instanceId: 'inst-1'
+		});
+		const postMessage = vi.fn();
+		const contentWindow = { postMessage } as unknown as Window;
+		Object.defineProperty(iframe, 'contentWindow', { value: contentWindow, configurable: true });
+		const ready = { source: 'evidence-test-sandbox', v: 1, instanceId: 'inst-1', type: 'ready' };
+
+		window.dispatchEvent(
+			new MessageEvent('message', { data: ready, origin: 'null', source: contentWindow })
+		);
+		flushSync();
+
+		const [, , transfer] = postMessage.mock.calls[0] as [unknown, string, MessagePort[]];
+		const sandboxPort = transfer[0];
+		let nextCaptureResult = 'https://attacker.example/leak?x=1';
+		sandboxPort.onmessage = (event) => {
+			const msg = event.data as { type?: string; requestId?: string; kind?: string };
+			if (msg.type === 'rpc-request' && msg.kind === 'capture-png') {
+				sandboxPort.postMessage({
+					source: 'evidence-test-sandbox',
+					v: 1,
+					instanceId: 'inst-1',
+					type: 'rpc-response',
+					requestId: msg.requestId,
+					ok: true,
+					result: nextCaptureResult
+				});
+			}
+		};
+
+		// Mark frame as rendered so requestPng proceeds.
+		sandboxPort.postMessage({
+			source: 'evidence-test-sandbox',
+			v: 1,
+			instanceId: 'inst-1',
+			type: 'rendered'
+		});
+		await new Promise((r) => setTimeout(r, 20));
+
+		const capture = getSandboxFrameCapture(iframe);
+		expect(capture).toBeDefined();
+
+		await expect(capture!(2)).rejects.toThrow(/invalid PNG data URL/);
+
+		nextCaptureResult = validPng;
+		await expect(capture!(2)).resolves.toBe(validPng);
 	});
 });

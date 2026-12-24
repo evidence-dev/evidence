@@ -8,7 +8,7 @@
  */
 
 import { readFile, writeFile, readdir } from 'node:fs/promises';
-import { existsSync, statSync, realpathSync } from 'node:fs';
+import { existsSync, statSync, lstatSync, realpathSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import pc from 'picocolors';
@@ -20,15 +20,17 @@ import {
 	type MigrationNote
 } from './transform.ts';
 import { loadTagAttrs } from './schemas.ts';
-import { migrateConnection } from './connection.ts';
+import { migrateConnection, isSafeTargetPath, isSafeDirectoryPath } from './connection.ts';
 import { loadProjectConfig, ProjectConfigError } from '../project-config/load-config.ts';
 import { printResult, type OutputOptions } from '../output.ts';
 import { VERSION } from '../args.ts';
 
 /** package.json `name` unless it's the legacy template default, else the dir name. */
 async function inferProjectName(projectRoot: string): Promise<string> {
+	const pkgPath = path.join(projectRoot, 'package.json');
+	if (!(await isSafeTargetPath(pkgPath, projectRoot))) return path.basename(projectRoot);
 	try {
-		const pkg = JSON.parse(await readFile(path.join(projectRoot, 'package.json'), 'utf-8'));
+		const pkg = JSON.parse(await readFile(pkgPath, 'utf-8'));
 		if (typeof pkg.name === 'string' && pkg.name && pkg.name !== 'my-evidence-project') {
 			return pkg.name;
 		}
@@ -45,9 +47,11 @@ async function inferProjectName(projectRoot: string): Promise<string> {
  * validation error, not get silently replaced.
  */
 async function isOssConfig(projectRoot: string): Promise<boolean> {
+	const configPath = path.join(projectRoot, 'evidence.config.yaml');
+	if (!(await isSafeTargetPath(configPath, projectRoot))) return false;
 	let parsed: unknown;
 	try {
-		parsed = yaml.load(await readFile(path.join(projectRoot, 'evidence.config.yaml'), 'utf-8'));
+		parsed = yaml.load(await readFile(configPath, 'utf-8'));
 	} catch {
 		return false;
 	}
@@ -70,15 +74,29 @@ interface FileReport {
 }
 
 /**
- * collectFiles with symlink-resolved containment: entries whose real path
- * escapes `dir` are dropped, so a link inside the tree pointing elsewhere can
- * never route a later writeFile outside the project.
+ * collectFiles with symlink-resolved containment: entries that are symlinks or
+ * whose real path escapes `dir` (or `realRoot`) are dropped, so a link inside
+ * the tree pointing elsewhere can never route a later writeFile outside the
+ * project.
  */
-async function collectContainedFiles(dir: string, extension: string): Promise<string[]> {
-	const realDir = realpathSync(dir);
+async function collectContainedFiles(
+	dir: string,
+	extension: string,
+	realRoot: string
+): Promise<string[]> {
+	let realDir: string;
+	try {
+		if (lstatSync(dir).isSymbolicLink()) return [];
+		realDir = realpathSync(dir);
+		if (realDir !== realRoot && !realDir.startsWith(realRoot + path.sep)) return [];
+	} catch {
+		return [];
+	}
 	return (await collectFiles(dir, extension)).filter((file) => {
 		try {
-			return realpathSync(file).startsWith(realDir + path.sep);
+			if (lstatSync(file).isSymbolicLink()) return false;
+			const realFile = realpathSync(file);
+			return realFile.startsWith(realDir + path.sep) && realFile.startsWith(realRoot + path.sep);
 		} catch {
 			return false;
 		}
@@ -89,9 +107,10 @@ async function collectFiles(dir: string, extension: string): Promise<string[]> {
 	const out: string[] = [];
 	const entries = await readdir(dir, { withFileTypes: true });
 	for (const entry of entries) {
+		if (entry.isSymbolicLink()) continue;
 		const full = path.join(dir, entry.name);
 		if (entry.isDirectory()) out.push(...(await collectFiles(full, extension)));
-		else if (entry.name.endsWith(extension)) out.push(full);
+		else if (entry.isFile() && entry.name.endsWith(extension)) out.push(full);
 	}
 	return out;
 }
@@ -129,16 +148,24 @@ async function findSvelteFiles(dir: string): Promise<string[]> {
 	const out: string[] = [];
 	const entries = await readdir(dir, { withFileTypes: true });
 	for (const entry of entries) {
+		if (entry.isSymbolicLink()) continue;
 		const full = path.join(dir, entry.name);
 		if (entry.isDirectory()) out.push(...(await findSvelteFiles(full)));
-		else if (entry.name.endsWith('.svelte')) out.push(full);
+		else if (entry.isFile() && entry.name.endsWith('.svelte')) out.push(full);
 	}
 	return out;
 }
 
 export async function migrate(options: MigrateOptions): Promise<void> {
-	const projectRoot = process.cwd();
+	const projectRoot = realpathSync(process.cwd());
 	const configNotes: MigrationNote[] = [];
+	const configPath = path.join(projectRoot, 'evidence.config.yaml');
+	if (!(await isSafeTargetPath(configPath, projectRoot))) {
+		console.error(
+			`  ✖ Refusing to read or write ${configPath}: must not be a symlink or resolve outside ${projectRoot}`
+		);
+		process.exit(1);
+	}
 	let pagesDir = path.join(projectRoot, 'pages');
 	try {
 		const config = await loadProjectConfig(projectRoot);
@@ -166,7 +193,7 @@ export async function migrate(options: MigrateOptions): Promise<void> {
 			// JSON string = valid YAML double-quoted scalar; keeps a name with
 			// quotes/newlines from reshaping the generated document.
 			await writeFile(
-				path.join(projectRoot, 'evidence.config.yaml'),
+				configPath,
 				`project:\n  name: ${JSON.stringify(name)}\n  evidence: "${VERSION}"\n\npages: ./pages\n\n` +
 					`# Random id so Evidence can count deployments of this project, not people. Remove to opt out: https://docs.evidence.studio/cli#telemetry\n` +
 					`telemetry:\n  id: "${randomUUID()}"\n`,
@@ -183,12 +210,24 @@ export async function migrate(options: MigrateOptions): Promise<void> {
 		console.error(`  ✖ No pages directory found at ${pagesDir}`);
 		process.exit(1);
 	}
+	if (!(await isSafeDirectoryPath(pagesDir, projectRoot))) {
+		console.error(
+			`  ✖ Pages directory must be inside the project root (${projectRoot}) and not a symlink: ${pagesDir}`
+		);
+		process.exit(1);
+	}
 
 	let files: string[];
 	if (options.path) {
 		const target = path.resolve(pagesDir, options.path);
 		if (!existsSync(target)) {
 			console.error(`  ✖ Page not found: ${target}`);
+			process.exit(1);
+		}
+		if (lstatSync(target).isSymbolicLink() || !(await isSafeTargetPath(target, projectRoot))) {
+			console.error(
+				`  ✖ Page must be a regular file inside the pages directory (${pagesDir}): ${options.path}`
+			);
 			process.exit(1);
 		}
 		// Containment is checked on the real (symlink-resolved) path — a link
@@ -205,7 +244,7 @@ export async function migrate(options: MigrateOptions): Promise<void> {
 		}
 		files = [realTarget];
 	} else {
-		files = await collectContainedFiles(pagesDir, '.md');
+		files = await collectContainedFiles(pagesDir, '.md', projectRoot);
 	}
 
 	// Connection conversion runs first so its source→queries table map can be
@@ -220,7 +259,7 @@ export async function migrate(options: MigrateOptions): Promise<void> {
 	const projectQueryFiles = new Map<string, string>();
 	const projectQueriesDir = path.join(projectRoot, 'queries');
 	if (existsSync(projectQueriesDir)) {
-		for (const file of await collectContainedFiles(projectQueriesDir, '.sql')) {
+		for (const file of await collectContainedFiles(projectQueriesDir, '.sql', projectRoot)) {
 			const rel = path
 				.relative(projectRoot, file)
 				.replaceAll('\\', '/')
@@ -232,6 +271,7 @@ export async function migrate(options: MigrateOptions): Promise<void> {
 	const tagAttrs = await loadTagAttrs();
 	const reports: FileReport[] = [];
 	for (const file of files) {
+		if (!(await isSafeTargetPath(file, projectRoot))) continue;
 		const source = await readFile(file, 'utf-8');
 		const result = transformPage(source, {
 			tagAttrs,
@@ -253,7 +293,8 @@ export async function migrate(options: MigrateOptions): Promise<void> {
 	if (!options.path) {
 		const queriesDir = path.join(projectRoot, 'queries');
 		if (existsSync(queriesDir)) {
-			for (const file of await collectContainedFiles(queriesDir, '.sql')) {
+			for (const file of await collectContainedFiles(queriesDir, '.sql', projectRoot)) {
+				if (!(await isSafeTargetPath(file, projectRoot))) continue;
 				const source = await readFile(file, 'utf-8');
 				const notes: MigrationNote[] = [];
 				const content = rewriteSourceRefs(

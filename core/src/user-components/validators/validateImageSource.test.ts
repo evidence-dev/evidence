@@ -73,4 +73,56 @@ describe('validateImageSource', () => {
 			'dark_url: Cannot be combined with data — use dark_column instead'
 		]);
 	});
+
+	it.each([
+		'/api/pdf-download',
+		'/api/pdf-download/',
+		'/api/pdf-download?url=https://studio.example.com/org/project/pdf/home',
+		'/org/project/../../api/pdf-download?url=/org/project/pdf/home',
+		'/api/pdf-%64ownload?url=/org/project/pdf/home',
+		'/api/%70df-download',
+		'/org/project/..%2f..%2fapi/pdf-%64ownload',
+		'/api/agent-screenshot',
+		'/api/agent-screenshot/',
+		'/api/agent-%73creenshot',
+		'/api/mcp-render-chart',
+		'/api/slack/render-chart',
+		'/my-project/-/thumbnail',
+		'/org_123/my-project/-/thumbnail'
+	])('rejects recursive capture endpoint %s in url or dark_url', (badUrl) => {
+		expect(messages({ url: badUrl, description: 'Bad image' })).toEqual([
+			'url: Cannot reference a capture or PDF export endpoint'
+		]);
+		expect(
+			messages({
+				url: 'https://a.com/x.png',
+				dark_url: badUrl,
+				description: 'Bad dark image'
+			})
+		).toEqual(['dark_url: Cannot reference a capture or PDF export endpoint']);
+	});
+
+	it('does not false-positive on normal image URLs or variable expressions', () => {
+		expect(
+			run({
+				url: 'https://cdn.example.com/images/pdf-download-icon.png',
+				dark_url: 'https://images.example.com/api/agent-screenshot/chart.png',
+				description: 'Normal images'
+			})
+		).toEqual([]);
+		expect(
+			run({
+				url: 'api/pdf-download/logo.png',
+				dark_url: '/upload-image/org_123/logo.png',
+				description: 'Relative and uploaded images'
+			})
+		).toEqual([]);
+		expect(
+			run({
+				url: '{{my_url}}',
+				dark_url: '{{my_dark_url}}',
+				description: 'Variable images'
+			})
+		).toEqual([]);
+	});
 });

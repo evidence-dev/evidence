@@ -65,6 +65,10 @@
 		escapeHtml,
 		renderTooltipExtras
 	} from '../../../common/tooltip-fields';
+	import {
+		sanitizeEchartsOptions,
+		sanitizeEchartsSeriesOption
+	} from '../../../common/echarts-options-attributes';
 
 	const localeContext = getLocaleContext();
 	const formatValue = $derived(localeContext.formatValue);
@@ -684,7 +688,9 @@
 
 		// Apply chart-level echarts_series_options to data series only (skip
 		// references — same guardrail as ComboChart).
-		const seriesOverrides = props.echarts_series_options;
+		const seriesOverrides = props.echarts_series_options
+			? sanitizeEchartsSeriesOption(props.echarts_series_options)
+			: undefined;
 		if (seriesOverrides) {
 			for (const s of seriesConfigs) merge(s, seriesOverrides);
 		}
@@ -790,7 +796,9 @@
 		// Author-supplied raw ECharts overrides deep-merged last so partial
 		// overrides win on a key-by-key basis without clobbering computed siblings.
 		const options = (
-			props.echarts_options ? merge({}, baseOptions, props.echarts_options) : baseOptions
+			props.echarts_options
+				? merge({}, baseOptions, sanitizeEchartsOptions(props.echarts_options))
+				: baseOptions
 		) as EChartsOption;
 		return { options, dataSeries: seriesConfigs };
 	});

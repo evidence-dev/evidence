@@ -88,7 +88,7 @@ export interface BootSandboxOptions<Init extends { type: 'init' }> {
 export function bootSandbox<Init extends { type: 'init' }>(opts: BootSandboxOptions<Init>): void {
 	const { source, version, onInit, onMessage, onCapturePng } = opts;
 	let port: MessagePort | undefined;
-	let instanceId = '';
+	let instanceId = (typeof document !== 'undefined' && document.body?.dataset?.instanceId) || '';
 	let host: SandboxHost | undefined;
 	let rpc: SandboxRpc | undefined;
 
@@ -166,6 +166,9 @@ export function bootSandbox<Init extends { type: 'init' }>(opts: BootSandboxOpti
 	}
 
 	function start(): void {
+		if (!instanceId && typeof document !== 'undefined') {
+			instanceId = document.body?.dataset?.instanceId ?? '';
+		}
 		installConsoleForwarding(postLog);
 		window.addEventListener('keydown', forwardEscape);
 		// Note: we deliberately don't call installErrorForwarding here — most

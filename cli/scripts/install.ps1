@@ -46,7 +46,7 @@ function Install-EvidenceCli {
 
     # --- Download binary ---
 
-    $TmpFile = Join-Path $env:TEMP "evidence-download-$PID.exe"
+    $TmpFile = Join-Path $env:TEMP "evidence-download-$([System.IO.Path]::GetRandomFileName()).exe"
     $PrevProgressPreference = $ProgressPreference
 
     try {

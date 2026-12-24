@@ -2,6 +2,7 @@
 	import type { UserComponentProps } from '../../../types';
 	import type { schema } from './schema';
 	import Series, { type SeriesInternalProps } from '../combo_chart/series/Series.svelte';
+	import { sanitizeEchartsSeriesOption } from '../../../common/echarts-options-attributes';
 	import merge from 'lodash/merge';
 	import type { LineSeriesOption } from 'echarts';
 
@@ -43,7 +44,7 @@
 			});
 			// Per-series echarts_options applied last so author overrides win
 			// over the structured `options` props above.
-			if (props.echarts_options) merge(options, props.echarts_options);
+			if (props.echarts_options) merge(options, sanitizeEchartsSeriesOption(props.echarts_options));
 		}
 	);
 </script>

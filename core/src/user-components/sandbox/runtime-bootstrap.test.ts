@@ -100,19 +100,28 @@ async function handshake(opts: {
 }
 
 describe('bootSandbox handshake', () => {
-	it('posts {type: ready} to the parent window on startup', async () => {
-		const ready = vi.fn();
+	it('posts {type: ready} with the body data-instance-id to the parent window on startup', async () => {
+		document.body.dataset.instanceId = 'inst-from-body';
+		let readyPayload: Record<string, unknown> | undefined;
 		const listener = (event: MessageEvent) => {
 			const data = event.data as { source?: string; type?: string } | null;
-			if (data?.source === SOURCE && data.type === 'ready') ready();
+			if (data?.source === SOURCE && data.type === 'ready') {
+				readyPayload = event.data as Record<string, unknown>;
+			}
 		};
 		window.addEventListener('message', listener);
 
 		bootSandbox({ source: SOURCE, version: VERSION, onInit: () => {} });
 		await flush();
 
-		expect(ready).toHaveBeenCalled();
+		expect(readyPayload).toMatchObject({
+			source: SOURCE,
+			v: VERSION,
+			instanceId: 'inst-from-body',
+			type: 'ready'
+		});
 		window.removeEventListener('message', listener);
+		delete document.body.dataset.instanceId;
 	});
 
 	it('invokes onInit with the init payload and a usable host', async () => {

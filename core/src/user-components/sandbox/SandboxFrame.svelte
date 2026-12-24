@@ -28,6 +28,7 @@
 	import { validateLogMessage, type SandboxLogEntry, type LogMessage } from './log-protocol';
 	import {
 		registerSandboxFrameCapture,
+		registerSandboxFrameReparent,
 		unregisterSandboxFrameCapture
 	} from './png-capture-registry';
 	import { SandboxRpc, type RpcHandler } from './request-response';
@@ -37,6 +38,7 @@
 		validateDiagnosticsMessage,
 		type SandboxDiagnosticsReport
 	} from './render-diagnostics';
+	import { isValidPngDataUrl } from '../../utils/png-download';
 
 	/**
 	 * Inbound messages every sandbox sends. Consumer-specific messages (e.g.
@@ -178,6 +180,7 @@
 			? buildSandboxSrcdoc({
 					origin,
 					runtimeUrl,
+					instanceId: untrack(() => instanceId),
 					bodyHtml: untrack(() => bodyHtml),
 					initialBackgroundColor: untrack(() => initialBackgroundColor),
 					csp: buildCsp ? buildCsp(origin) : undefined
@@ -201,6 +204,7 @@
 			}
 			return false;
 		}
+		if ((data as { instanceId?: unknown }).instanceId !== instanceId) return false;
 		return true;
 	}
 
@@ -306,12 +310,20 @@
 	// 10s is a "the iframe is wedged" ceiling, not an expected duration.
 	const CAPTURE_TIMEOUT_MS = 10_000;
 
-	function requestPng(pixelRatio: number): Promise<string> {
-		if (!rpc || !connected) return Promise.reject(new Error('sandbox not connected'));
+	async function requestPng(pixelRatio: number): Promise<string> {
+		if (!rpc || !connected) throw new Error('sandbox not connected');
 		if (!hasRendered) {
-			return Promise.reject(new Error('sandbox has not rendered yet — cannot capture'));
+			throw new Error('sandbox has not rendered yet — cannot capture');
 		}
-		return rpc.request<string>('capture-png', { pixelRatio }, { timeoutMs: CAPTURE_TIMEOUT_MS });
+		const dataUrl = await rpc.request<string>(
+			'capture-png',
+			{ pixelRatio },
+			{ timeoutMs: CAPTURE_TIMEOUT_MS }
+		);
+		if (!isValidPngDataUrl(dataUrl)) {
+			throw new Error('sandbox capture returned an invalid PNG data URL');
+		}
+		return dataUrl;
 	}
 
 	/**
@@ -384,6 +396,30 @@
 		onConnect?.(post);
 	}
 
+	// Chromium can deliver a srcdoc boot's load and ready events in either order.
+	let awaitingSrcdocLoad = true;
+	let awaitingSrcdocReady = true;
+	let navigatedAway = false;
+
+	function onIframeLoad(): void {
+		if (awaitingSrcdocLoad) {
+			awaitingSrcdocLoad = false;
+			return;
+		}
+		navigatedAway = true;
+		awaitingSrcdocReady = false;
+		teardownChannel();
+	}
+
+	$effect(() => {
+		const frame = iframeEl;
+		if (!frame) return;
+		frame.addEventListener('load', onIframeLoad);
+		return () => {
+			frame.removeEventListener('load', onIframeLoad);
+		};
+	});
+
 	onMount(() => {
 		origin = window.location.origin;
 		markRenderComplete = renderTracker?.startTask(taskName);
@@ -426,16 +462,41 @@
 			onError?.(message);
 		}, 4_000);
 
+		const unregisterReparent = registerSandboxFrameReparent({
+			getFrame: () => iframeEl,
+			onReparent: () => {
+				awaitingSrcdocLoad = true;
+				awaitingSrcdocReady = true;
+				navigatedAway = false;
+			}
+		});
+
 		const onWindowMessage = (event: MessageEvent) => {
 			if (event.source !== iframeEl?.contentWindow) return;
+			if (event.origin !== 'null') {
+				navigatedAway = true;
+				awaitingSrcdocReady = false;
+				teardownChannel();
+				return;
+			}
+			if (navigatedAway) return;
 			if (!isOurEnvelope(event.data)) return;
-			if ((event.data as { type?: string }).type === 'ready') connect();
+			if ((event.data as { type?: string }).type === 'ready') {
+				if (!awaitingSrcdocReady) {
+					navigatedAway = true;
+					teardownChannel();
+					return;
+				}
+				awaitingSrcdocReady = false;
+				connect();
+			}
 		};
 		window.addEventListener('message', onWindowMessage);
 
 		return () => {
 			clearTimeout(fallback);
 			clearTimeout(runtimeProbe);
+			unregisterReparent();
 			window.removeEventListener('message', onWindowMessage);
 			teardownChannel();
 			// Releasing without a render shouldn't keep the page "loading".

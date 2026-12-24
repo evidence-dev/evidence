@@ -5,10 +5,10 @@
  * CSP), but this policy is deliberately wider than the `{% html %}` block on
  * exactly two axes, because a map is a networked, worker-backed library:
  *
- *   1. `worker-src` / `child-src` allow `blob:` — Mapbox GL and MapLibre GL
- *      both spawn their render/parse worker from a blob URL and will not
- *      initialise without it. (This is what blocks a MapLibre map in the plain
- *      html block today.)
+ *   1. `worker-src` allows `blob:` — Mapbox GL and MapLibre GL both spawn
+ *      their render/parse worker from a blob URL and will not initialise
+ *      without it. (This is what blocks a MapLibre map in the plain html
+ *      block today.) `child-src` and `frame-src` stay `'none'`.
  *   2. `connect-src` / `img-src` allow the map tile + style + glyph hosts for
  *      Mapbox and MapLibre/OpenFreeMap, plus the keyless community basemaps.
  *
@@ -148,7 +148,7 @@ export function buildMapSandboxCsp(origin: string, extraOrigins: readonly string
 		`connect-src ${connectHosts}`,
 		// Mapbox GL / MapLibre GL spawn their worker from a blob URL.
 		`worker-src blob:`,
-		`child-src blob:`,
+		`child-src 'none'`,
 		`frame-src 'none'`,
 		`base-uri 'none'`,
 		`form-action 'none'`

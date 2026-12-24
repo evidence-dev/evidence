@@ -42,8 +42,8 @@ export async function resolveBigQueryCredentials(
 		}
 		try {
 			serviceAccountJson = JSON.parse(raw) as BigQueryServiceAccountJson;
-		} catch (e) {
-			throw new Error(`keyfile "${config.keyfile}" is not valid JSON: ${(e as Error).message}`);
+		} catch {
+			throw new Error(`keyfile "${config.keyfile}" is not valid JSON`);
 		}
 	} else {
 		// Schema's auth-group check should have caught this — defensive.

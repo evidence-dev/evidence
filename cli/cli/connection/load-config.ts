@@ -86,7 +86,14 @@ export async function loadConnectionConfig(cwd: string): Promise<ConnectionConfi
 		parsed = interpolateValue(yaml.load(raw));
 	} catch (e) {
 		if (e instanceof Error && e.message.startsWith(CONFIG_FILENAME)) throw e;
-		throw new Error(`Failed to parse ${CONFIG_FILENAME}: ${(e as Error).message}`);
+		const ex = e as { reason?: string; mark?: { line?: number; column?: number } };
+		const reason =
+			typeof ex?.reason === 'string' && ex.reason.length > 0 ? ex.reason : 'invalid YAML syntax';
+		const location =
+			typeof ex?.mark?.line === 'number' && typeof ex?.mark?.column === 'number'
+				? ` at line ${ex.mark.line + 1}, column ${ex.mark.column + 1}`
+				: '';
+		throw new Error(`Failed to parse ${CONFIG_FILENAME}: ${reason}${location}`);
 	}
 
 	if (!parsed || typeof parsed !== 'object') {
@@ -117,10 +124,8 @@ export async function loadConnectionConfig(cwd: string): Promise<ConnectionConfi
 		if (typeof obj.keyfile_json === 'string') {
 			try {
 				obj.keyfile_json = JSON.parse(obj.keyfile_json);
-			} catch (e) {
-				throw new Error(
-					`${CONFIG_FILENAME}: keyfile_json string is not valid JSON: ${(e as Error).message}`
-				);
+			} catch {
+				throw new Error(`${CONFIG_FILENAME}: keyfile_json string is not valid JSON`);
 			}
 		}
 		const data = parseOrThrow(bigqueryConnectionSchema, obj);

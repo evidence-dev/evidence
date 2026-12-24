@@ -15,6 +15,10 @@ import {
 	makePostgresTypeParser,
 	pgSetSearchPathStatement
 } from '@evidence/core/connectors/postgres/pg-type-parsers';
+import {
+	runPostgresReadOnly,
+	type PgReadOnlyPool
+} from '@evidence/core/connectors/postgres/read-only';
 import { normalizeDateRows } from '@evidence/core/connectors/postgres/normalize-date-rows';
 import { normalizeNumericRows } from '@evidence/core/connectors/postgres/normalize-numeric-rows';
 import { normalizeSparklineRows } from '@evidence/core/connectors/normalize-sparkline-rows';
@@ -96,10 +100,14 @@ function getPool(config: PostgresCredentials): pg.Pool {
 
 export async function executePostgresQuery(
 	sql: string,
-	config: PostgresCredentials
+	config: PostgresCredentials & { type?: 'postgres' | 'cube' | 'redshift' }
 ): Promise<QueryResult> {
 	const pool = getPool(config);
-	const result = await pool.query({ text: sql, rowMode: 'array' as const });
+	// Cube's SQL API is read-only and uses no-op transaction stubs; Postgres and Redshift run in BEGIN READ ONLY.
+	const result =
+		config.type === 'cube'
+			? await pool.query({ text: sql, rowMode: 'array' as const })
+			: await runPostgresReadOnly(pool as unknown as PgReadOnlyPool<pg.QueryArrayResult>, sql);
 
 	const columns: Column[] = mapPostgresColumns(
 		result.fields.map((f) => ({ columnName: f.name, dataTypeID: f.dataTypeID }))

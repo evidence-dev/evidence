@@ -55,6 +55,7 @@ import {
 const HEIGHT_REPORT_THRESHOLD_PX = 2;
 
 let chart: echarts.ECharts | undefined;
+let chartGetDataURL: echarts.ECharts['getDataURL'] | undefined;
 let container: HTMLElement | undefined;
 let host: SandboxHost | undefined;
 
@@ -343,6 +344,7 @@ function initChart(): void {
 	registerThemes();
 	applyBodyBackground();
 	chart = echarts.init(container, mode, { renderer: printing ? 'svg' : renderer });
+	chartGetDataURL = chart.getDataURL.bind(chart);
 	chart.on('finished', () => {
 		reportHeight();
 		void signalRendered();
@@ -418,6 +420,7 @@ function clickedRow(params: echarts.ECElementEvent): Record<string, unknown> | u
 function reinitChart(): void {
 	if (chart && !chart.isDisposed()) chart.dispose();
 	chart = undefined;
+	chartGetDataURL = undefined;
 	renderedFired = false;
 	renderScheduled = false;
 	initChart();
@@ -450,6 +453,36 @@ function applyInit(message: InitMessage): void {
 	render();
 }
 
+function rasterizeSvgDataUrlToPng(
+	svgDataUrl: string,
+	width: number,
+	height: number,
+	pixelRatio: number
+): Promise<string> {
+	return new Promise((resolve, reject) => {
+		const img = new Image();
+		img.onload = () => {
+			try {
+				const canvas = document.createElement('canvas');
+				const safeRatio = Number.isFinite(pixelRatio) && pixelRatio > 0 ? pixelRatio : 2;
+				canvas.width = Math.max(1, Math.round((width || img.naturalWidth || 1) * safeRatio));
+				canvas.height = Math.max(1, Math.round((height || img.naturalHeight || 1) * safeRatio));
+				const ctx = canvas.getContext('2d');
+				if (!ctx) {
+					reject(new Error('2d canvas context unavailable'));
+					return;
+				}
+				ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+				resolve(canvas.toDataURL('image/png'));
+			} catch (err) {
+				reject(err instanceof Error ? err : new Error(String(err)));
+			}
+		};
+		img.onerror = () => reject(new Error('failed to rasterize SVG chart to PNG'));
+		img.src = svgDataUrl;
+	});
+}
+
 bootSandbox<InitMessage>({
 	source: SANDBOX_MESSAGE_SOURCE,
 	version: SANDBOX_PROTOCOL_VERSION,
@@ -463,14 +496,18 @@ bootSandbox<InitMessage>({
 		// parent's html-to-image composite shows whatever's behind the iframe
 		// position in the page — matches what the chart would look like
 		// host-rendered.
-		if (!chart || chart.isDisposed()) {
+		if (!chart || chart.isDisposed() || !chartGetDataURL) {
 			throw new Error('chart not initialized — cannot capture');
 		}
-		return chart.getDataURL({
+		const dataUrl = chartGetDataURL({
 			type: 'png',
 			pixelRatio,
 			backgroundColor: 'transparent'
 		});
+		if (dataUrl.startsWith('data:image/svg+xml')) {
+			return rasterizeSvgDataUrlToPng(dataUrl, chart.getWidth(), chart.getHeight(), pixelRatio);
+		}
+		return dataUrl;
 	},
 	onMessage(message) {
 		const typed = message as ParentToSandboxMessage;

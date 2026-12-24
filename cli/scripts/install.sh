@@ -61,8 +61,10 @@ fi
 # --- Download binary ---
 
 TMPDIR="${TMPDIR:-/tmp}"
-TMP_FILE="${TMPDIR}/evidence-download-$$"
-cleanup() { rm -f "$TMP_FILE"; }
+TMP_WORKDIR="$(umask 077 && mktemp -d "${TMPDIR%/}/evidence-install.XXXXXXXX")"
+chmod 700 "$TMP_WORKDIR"
+TMP_FILE="${TMP_WORKDIR}/download"
+cleanup() { rm -rf "$TMP_WORKDIR"; }
 trap cleanup EXIT
 
 TOTAL=$(curl -fsSLI "$BINARY_URL" | tr -d '\r' | awk '/^[Cc]ontent-[Ll]ength:/{print $2}' | tail -1)
@@ -89,7 +91,6 @@ if [ -n "$CHECKSUM" ]; then
   if [ "$ACTUAL" != "$CHECKSUM" ]; then
     echo "  ✖ Checksum mismatch (expected ${CHECKSUM}, got ${ACTUAL})."
     echo "  The download may be corrupted. Please try again."
-    rm -f "$TMP_FILE"
     exit 1
   fi
   echo "  ✔ Checksum verified"
@@ -211,8 +212,8 @@ if [ -z "$EVD_IS_CI" ] && [ -z "$EVD_OPTED_OUT" ]; then
 fi
 
 # Verify installation
-if command -v evidence >/dev/null 2>&1; then
-  echo "  $(evidence version)"
+if [ -x "${INSTALL_DIR}/evidence" ]; then
+  echo "  $("${INSTALL_DIR}/evidence" version)"
   echo ""
   echo "  Run 'evidence help' to get started."
 else

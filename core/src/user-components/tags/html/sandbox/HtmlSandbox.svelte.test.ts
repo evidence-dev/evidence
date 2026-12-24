@@ -67,9 +67,18 @@ async function requestPagesThroughFrame(iframe: HTMLIFrameElement): Promise<unkn
 	const contentWindow = { postMessage } as unknown as Window;
 	Object.defineProperty(iframe, 'contentWindow', { value: contentWindow, configurable: true });
 
-	const envelope = { source: HTML_SANDBOX_MESSAGE_SOURCE, v: HTML_SANDBOX_PROTOCOL_VERSION };
+	const instanceId = iframe.getAttribute('srcdoc')?.match(/data-instance-id="([^"]+)"/)?.[1] ?? '';
+	const envelope = {
+		source: HTML_SANDBOX_MESSAGE_SOURCE,
+		v: HTML_SANDBOX_PROTOCOL_VERSION,
+		instanceId
+	};
 	window.dispatchEvent(
-		new MessageEvent('message', { data: { ...envelope, type: 'ready' }, source: contentWindow })
+		new MessageEvent('message', {
+			data: { ...envelope, type: 'ready' },
+			origin: 'null',
+			source: contentWindow
+		})
 	);
 	flushSync();
 

@@ -4,6 +4,7 @@
 	import type { SeriesInternalProps } from '../combo_chart/series/Series.svelte';
 	import { getStackedYMinMax } from '../../../getStackedYMinMax';
 	import Series from '../combo_chart/series/Series.svelte';
+	import { sanitizeEchartsSeriesOption } from '../../../common/echarts-options-attributes';
 	import merge from 'lodash/merge';
 	import type { BarSeriesOption } from 'echarts';
 
@@ -35,7 +36,7 @@
 					opacity
 				}
 			});
-			if (props.echarts_options) merge(options, props.echarts_options);
+			if (props.echarts_options) merge(options, sanitizeEchartsSeriesOption(props.echarts_options));
 		}
 	);
 

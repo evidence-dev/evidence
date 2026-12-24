@@ -338,6 +338,47 @@ describe('loadConnectionConfig', () => {
 		await expect(loadConnectionConfig(workDir)).rejects.toThrow(/unsupported type/);
 	});
 
+	describe('parse error sanitization', () => {
+		it('omits source excerpts and secrets from YAML syntax errors while preserving reason and location', async () => {
+			await writeYaml(
+				`type: snowflake\npassword: super-secret-hunter2\n  bad_indent: [unclosed\n`
+			);
+			await expect(loadConnectionConfig(workDir)).rejects.toSatisfy((err: unknown) => {
+				const message = (err as Error).message;
+				expect(message).toBe(
+					'Failed to parse connection.yaml: bad indentation of a mapping entry at line 3, column 13'
+				);
+				expect(message).not.toContain('super-secret-hunter2');
+				expect(message).not.toContain('password:');
+				expect(message).not.toContain('bad_indent');
+				return true;
+			});
+		});
+
+		it('omits secret tokens from malformed inline keyfile_json errors', async () => {
+			await writeYaml(
+				`type: bigquery\nproject: p\ndatasets: [d]\nkeyfile_json: '{"private_key": super-secret-hunter2}'\n`
+			);
+			await expect(loadConnectionConfig(workDir)).rejects.toSatisfy((err: unknown) => {
+				const message = (err as Error).message;
+				expect(message).toBe('connection.yaml: keyfile_json string is not valid JSON');
+				expect(message).not.toContain('super-secret-hunter2');
+				return true;
+			});
+		});
+
+		it('omits secret tokens from malformed keyfile on disk', async () => {
+			await writeFile(path.join(workDir, 'sa.json'), '{"private_key": super-secret-hunter2}');
+			await writeYaml(`type: bigquery\nproject: p\ndatasets: [d]\nkeyfile: ./sa.json\n`);
+			await expect(loadConnectionConfig(workDir)).rejects.toSatisfy((err: unknown) => {
+				const message = (err as Error).message;
+				expect(message).toBe('keyfile "./sa.json" is not valid JSON');
+				expect(message).not.toContain('super-secret-hunter2');
+				return true;
+			});
+		});
+	});
+
 	describe('env interpolation', () => {
 		it('substitutes ${VAR} from the environment', async () => {
 			process.env.SERVE_TEST_CH_PASSWORD = 'hunter2';
@@ -356,7 +397,9 @@ describe('loadConnectionConfig', () => {
 			await writeYaml(
 				`type: clickhouse\nhost: localhost\nport: 8123\nuser: default\npassword: \${SERVE_TEST_UNSET_VAR}\ndatabase: default\n`
 			);
-			await expect(loadConnectionConfig(workDir)).rejects.toThrow(/SERVE_TEST_UNSET_VAR/);
+			await expect(loadConnectionConfig(workDir)).rejects.toThrow(
+				'connection.yaml: ${SERVE_TEST_UNSET_VAR} references unset environment variable SERVE_TEST_UNSET_VAR'
+			);
 		});
 
 		it('leaves non-matching text (lowercase, no braces) untouched', async () => {

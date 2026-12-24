@@ -65,6 +65,28 @@ describe('buildSandboxSrcdoc', () => {
 		expect(embedded).toBe(custom);
 		expect(embedded).not.toContain(`worker-src 'none'`);
 	});
+
+	it('embeds an inline WebRTC bootstrap guard in <head> before <body> and allows its SHA-256 hash in the default CSP', async () => {
+		const { createHash } = await import('node:crypto');
+		const headMatch = srcdoc.match(/<head>([\s\S]*?)<\/head>/);
+		expect(headMatch).not.toBeNull();
+		const headHtml = headMatch?.[1] ?? '';
+		const scriptMatch = headHtml.match(/<script>([\s\S]*?)<\/script>/);
+		expect(scriptMatch).not.toBeNull();
+		const scriptBody = scriptMatch?.[1] ?? '';
+		expect(scriptBody).toContain('RTCPeerConnection');
+		expect(scriptBody).toContain('webkitRTCPeerConnection');
+		expect(scriptBody).toContain('mozRTCPeerConnection');
+		expect(scriptBody).toContain('RTCDataChannel');
+		const expectedHash = `'sha256-${createHash('sha256').update(scriptBody).digest('base64')}'`;
+		expect(csp).toContain(expectedHash);
+		// A second CSP <meta> right after the guard script narrows script-src back to
+		// `${origin} 'unsafe-eval'` (dropping the hash) so dynamic <script src="..." integrity="<hash>">
+		// cannot bypass the origin allowlist via CSP3 hash-matching.
+		expect(headHtml).toContain(
+			`<meta http-equiv="Content-Security-Policy" content="script-src ${ORIGIN} 'unsafe-eval'" />`
+		);
+	});
 });
 
 // The single highest-severity invariant: the iframe must be allow-scripts

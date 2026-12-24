@@ -57,6 +57,10 @@
 	import { colorPalettes as defaultColorPalettes } from '../../echarts/echarts-themes';
 	import { mode } from 'mode-watcher';
 	import { escapeHtml, renderTooltipExtras } from '../../../common/tooltip-fields';
+	import {
+		sanitizeEchartsOptions,
+		sanitizeEchartsSeriesOption
+	} from '../../../common/echarts-options-attributes';
 	import { getMetricsCatalogContext } from '../../../../metrics/metrics-catalog';
 	import {
 		createCrossFilterBinding,
@@ -977,7 +981,9 @@
 		// Apply chart-level echarts_series_options to every DATA series. Skip
 		// references so reference_line/area/point overlays don't get clobbered
 		// (preserves the guardrail OSS Evidence shipped with seriesOptions).
-		const seriesOverrides = props.echarts_series_options;
+		const seriesOverrides = props.echarts_series_options
+			? sanitizeEchartsSeriesOption(props.echarts_series_options)
+			: undefined;
 		for (const s of dataSeries) {
 			if (seriesOverrides) merge(s, seriesOverrides);
 			applyLineMarkerVisibility(s);
@@ -1298,7 +1304,7 @@
 			chartOptions,
 			{ series: seriesOptions, yAxis: yAxisOptions },
 			crossFilterVisualMaps.length > 0 ? { visualMap: crossFilterVisualMaps } : {},
-			props.echarts_options ?? {}
+			props.echarts_options ? sanitizeEchartsOptions(props.echarts_options) : {}
 		);
 	});
 

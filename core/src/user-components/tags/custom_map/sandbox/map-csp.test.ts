@@ -24,9 +24,10 @@ describe('buildMapSandboxCsp', () => {
 		expect(csp).toContain(`default-src 'none'`);
 	});
 
-	it('allows blob: workers (Mapbox GL / MapLibre GL require them)', () => {
+	it('allows blob: workers (Mapbox GL / MapLibre GL require them) while keeping child-src and frame-src none', () => {
 		expect(directive(csp, 'worker-src')).toBe('worker-src blob:');
-		expect(directive(csp, 'child-src')).toBe('child-src blob:');
+		expect(directive(csp, 'child-src')).toBe("child-src 'none'");
+		expect(directive(csp, 'frame-src')).toBe("frame-src 'none'");
 	});
 
 	it('allows Mapbox + MapLibre data hosts on connect-src AND img-src', () => {

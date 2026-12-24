@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, test, expect } from 'vitest';
 import type { EChartsOption } from 'echarts';
 import { getOptionsForEnvironment } from './echarts.action';
@@ -73,5 +74,130 @@ describe('getOptionsForEnvironment — chart animation toggles', () => {
 		};
 		expect(opts.animation).toBe(false);
 		expect(opts.animationDuration).toBe(0);
+	});
+
+	test('sanitizes tooltip, toolbox, media, and link strings while preserving function formatters', () => {
+		const fnFormatter = () => '<div>custom</div>';
+		const input = {
+			tooltip: {
+				formatter: '<img src=x onerror=alert(1)><b>{b}</b><script>alert(1)</script>',
+				content: '<a href="javascript:alert(1)" target="_top">click</a><i>{c}</i>'
+			},
+			title: [
+				{
+					text: 'T1',
+					link: 'javascript:alert(1)',
+					sublink: 'data:text/html,<script>alert(1)</script>'
+				},
+				{ text: 'T2', link: 'https://evidence.dev/docs', sublink: '/sales/overview' }
+			],
+			toolbox: {
+				feature: {
+					dataView: {
+						title: '<svg onload=alert(1)>Data',
+						lang: [
+							'<img src=x onerror=alert(1)>Header',
+							'<script>alert(1)</script>Close',
+							'Refresh'
+						]
+					},
+					saveAsImage: {
+						lang: ['Save & image"><script>alert(1)</script><img src=x onerror=alert(1)>']
+					},
+					dataZoom: {
+						title: {
+							zoom: '<img src=x onerror=alert(1)>Zoom',
+							back: '<script>alert(1)</script>Reset'
+						}
+					}
+				}
+			},
+			media: [
+				{
+					option: {
+						tooltip: { formatter: '<script>alert(1)</script><span>{a}</span>' }
+					}
+				}
+			],
+			series: [
+				{
+					type: 'line',
+					tooltip: { formatter: fnFormatter }
+				},
+				{
+					type: 'bar',
+					tooltip: {
+						formatter: '<img src=x onerror=alert(1)><span>{a}: {c}</span>',
+						content: '<script>evil()</script><b>{b}</b>'
+					},
+					data: [
+						{
+							name: 'row1',
+							value: 10,
+							link: 'javascript:alert(1)',
+							tooltip: '<img src=x onerror=alert(1)><b>Point {b}</b>'
+						},
+						{
+							name: 'row2',
+							value: 20,
+							link: 'https://evidence.dev',
+							tooltip: {
+								formatter: '<svg onload=alert(1)><i>{c}</i>',
+								content: '<img src=x onerror=alert(1)><u>detail</u>'
+							}
+						}
+					]
+				}
+			]
+		} as unknown as EChartsOption;
+
+		const opts = getOptionsForEnvironment(input, false) as Record<string, unknown>;
+		const tooltip = opts.tooltip as { formatter: string; content: string };
+		expect(tooltip.formatter).toBe('<img src="x"><b>{b}</b>');
+		expect(tooltip.content).toBe('<a>click</a><i>{c}</i>');
+
+		const titles = opts.title as Array<{ link: string; sublink: string }>;
+		expect(titles[0].link).toBe('about:blank');
+		expect(titles[0].sublink).toBe('about:blank');
+		expect(titles[1].link).toBe('https://evidence.dev/docs');
+		expect(titles[1].sublink).toBe('/sales/overview');
+
+		const toolbox = opts.toolbox as {
+			feature: {
+				dataView: { title: string; lang: string[] };
+				saveAsImage: { lang: string[] };
+				dataZoom: { title: { zoom: string; back: string } };
+			};
+		};
+		expect(toolbox.feature.dataView.title).not.toContain('onload');
+		expect(toolbox.feature.dataView.lang[0]).toBe('<img src="x">Header');
+		expect(toolbox.feature.dataView.lang[1]).toBe('Close');
+		expect(toolbox.feature.saveAsImage.lang[0]).toBe(
+			'Save &amp; image&quot;&gt;img src=&quot;x&quot;'
+		);
+		expect(toolbox.feature.saveAsImage.lang[0]).not.toContain('<script>');
+		expect(toolbox.feature.saveAsImage.lang[0]).not.toContain('onerror');
+		expect(toolbox.feature.saveAsImage.lang[0]).not.toContain('"');
+		expect(toolbox.feature.saveAsImage.lang[0]).not.toContain('<');
+		expect(toolbox.feature.dataZoom.title.zoom).toBe('<img src="x">Zoom');
+		expect(toolbox.feature.dataZoom.title.back).toBe('Reset');
+
+		const media = opts.media as Array<{ option: { tooltip: { formatter: string } } }>;
+		expect(media[0].option.tooltip.formatter).toBe('<span>{a}</span>');
+
+		const series = opts.series as Array<{
+			tooltip: { formatter: unknown; content?: string };
+			data?: Array<{ link?: string; tooltip?: unknown }>;
+		}>;
+		expect(series[0].tooltip.formatter).toBe(fnFormatter);
+		expect(series[1].tooltip.formatter).toBe('<img src="x"><span>{a}: {c}</span>');
+		expect(series[1].tooltip.content).toBe('<b>{b}</b>');
+		expect(series[1].data?.[0].link).toBe('about:blank');
+		expect(series[1].data?.[0].tooltip).toBe('<img src="x"><b>Point {b}</b>');
+		expect(series[1].data?.[1].link).toBe('https://evidence.dev');
+		expect(series[1].data?.[1].tooltip).toEqual({
+			formatter: '<svg></svg><i>{c}</i>',
+			content: '<img src="x"><u>detail</u>'
+		});
 	});
 });

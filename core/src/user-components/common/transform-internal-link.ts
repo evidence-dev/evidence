@@ -139,9 +139,9 @@ export function transformInternalLink(
 }
 
 /**
- * Params that represent page-local UI state and should NOT be carried across page navigations.
+ * Params that represent page-local UI state or URL-carried credentials and should NOT be carried across page navigations.
  */
-const INTERNAL_PARAMS = new Set(['linkPreviewPath', 'fullscreen']);
+const INTERNAL_PARAMS = new Set(['linkPreviewPath', 'fullscreen', 'tv', 'jwe']);
 
 /**
  * Merges the current page's URL search params into a target link URL.
@@ -152,7 +152,8 @@ const INTERNAL_PARAMS = new Set(['linkPreviewPath', 'fullscreen']);
  * are synchronous via window.history.replaceState.
  *
  * - Link's explicit params take precedence over current page params
- * - Page-local UI params are excluded
+ * - Page-local UI params and URL-carried credentials are excluded
+ * - Cross-origin or external links are returned unchanged
  * - No-op on the server (returns targetHref unchanged)
  * - No-op if there are no new params to add
  */
@@ -163,6 +164,7 @@ export function mergeCurrentSearchParams(targetHref: string): string {
 	if (currentParams.size === 0) return targetHref;
 
 	const target = new URL(targetHref, window.location.origin);
+	if (target.origin !== window.location.origin) return targetHref;
 
 	let changed = false;
 	for (const [key, value] of currentParams) {

@@ -30,6 +30,26 @@ export type PngDownloadOptions = {
  * overlay for that iframe — html-to-image's blank-rectangle output is the
  * same fallback we'd have without this code, so partial success is fine.
  */
+const PNG_DATA_URL_PREFIX = 'data:image/png;base64,';
+const BASE64_BODY_RE = /^[A-Za-z0-9+/]+={0,2}$/;
+const PNG_SIGNATURE_BYTES = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
+
+export function isValidPngDataUrl(value: unknown): value is string {
+	if (typeof value !== 'string' || !value.startsWith(PNG_DATA_URL_PREFIX)) return false;
+	const base64 = value.slice(PNG_DATA_URL_PREFIX.length);
+	if (base64.length < 12 || base64.length % 4 !== 0 || !BASE64_BODY_RE.test(base64)) return false;
+	try {
+		const header = atob(base64.slice(0, 12));
+		if (header.length < PNG_SIGNATURE_BYTES.length) return false;
+		for (let i = 0; i < PNG_SIGNATURE_BYTES.length; i++) {
+			if (header.charCodeAt(i) !== PNG_SIGNATURE_BYTES[i]) return false;
+		}
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 async function withSandboxedIframesReplaced<T>(
 	target: HTMLElement,
 	pixelRatio: number,
@@ -48,6 +68,9 @@ async function withSandboxedIframesReplaced<T>(
 			if (!capture) return;
 			try {
 				const dataUrl = await capture(pixelRatio);
+				if (!isValidPngDataUrl(dataUrl)) {
+					throw new Error('sandbox capture returned an invalid PNG data URL');
+				}
 				const img = document.createElement('img');
 				img.src = dataUrl;
 				// Overlay positioned to match the iframe's bounding box. Insert

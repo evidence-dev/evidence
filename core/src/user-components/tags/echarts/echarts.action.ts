@@ -14,6 +14,7 @@ import {
 	withAutoXAxisLabelLayout,
 	withMeasuredTimeAxisLabelThinning
 } from './echarts-utils';
+import { sanitizeEchartsOptions } from '../../common/echarts-options-attributes';
 import { logger } from '../../../shims/logger';
 import isEqual from 'lodash/isEqual';
 
@@ -447,6 +448,9 @@ export function getOptionsForEnvironment(
 	animateIntro?: boolean,
 	animateUpdates?: boolean
 ): EChartsOption {
+	const sanitized = sanitizeEchartsOptions(
+		options as unknown as Record<string, unknown>
+	) as unknown as EChartsOption;
 	if (!printing) {
 		// Honor the chart-animation theme tokens. Charts hardcode option-level
 		// animationDuration (e.g. 800), which wins over the registered theme — so
@@ -460,7 +464,7 @@ export function getOptionsForEnvironment(
 		// tick math + label formatters (format-time-axis-label.ts) do the same.
 		// One clock end-to-end means a zoneless calendar date renders verbatim
 		// for every viewer — see X_AXIS_SPEC.md § timezone rules.
-		const opts: EChartsOption & { series?: unknown } = { ...options };
+		const opts: EChartsOption & { series?: unknown } = { ...sanitized };
 		if (!introOff && !updatesOff) return opts;
 
 		if (introOff) {
@@ -491,7 +495,7 @@ export function getOptionsForEnvironment(
 
 	// Disable animations entirely when in print mode for deterministic rendering.
 	// Shallow-copy so we never mutate the caller's options object.
-	const opts: EChartsOption & { series?: unknown } = { ...options };
+	const opts: EChartsOption & { series?: unknown } = { ...sanitized };
 	(opts as unknown as { animation?: boolean }).animation = false;
 	(opts as unknown as { animationDuration?: number }).animationDuration = 0;
 	(opts as unknown as { animationDurationUpdate?: number }).animationDurationUpdate = 0;

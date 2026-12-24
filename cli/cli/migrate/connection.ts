@@ -7,7 +7,7 @@
  * converts the first supported source and flags the rest.
  */
 
-import { readFile, writeFile, readdir, appendFile, mkdir, realpath } from 'node:fs/promises';
+import { readFile, writeFile, readdir, appendFile, mkdir, realpath, lstat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import yaml from 'js-yaml';
@@ -45,26 +45,84 @@ function decodeBase64Values(obj: Record<string, unknown>): Record<string, unknow
 	);
 }
 
-/** Read a file inside `dir`, refusing symlinks whose target escapes it. */
-async function containedRead(dir: string, name: string): Promise<string | null> {
-	const filePath = path.join(dir, name);
-	if (!existsSync(filePath)) return null;
+/** True when `realCandidate` is `realRoot` or a path inside `realRoot`. */
+function isWithinRealRoot(realCandidate: string, realRoot: string): boolean {
+	return realCandidate === realRoot || realCandidate.startsWith(realRoot + path.sep);
+}
+
+/**
+ * True when `targetPath` is safe to read/write inside `realRoot`: its parent
+ * directory resolves within `realRoot`, and `targetPath` itself is not a
+ * symbolic link (including a dangling one).
+ */
+export async function isSafeTargetPath(targetPath: string, realRoot: string): Promise<boolean> {
+	if (!(await isSafeDirectoryPath(path.dirname(targetPath), realRoot))) return false;
 	try {
+		const stat = await lstat(targetPath);
+		if (stat.isSymbolicLink()) return false;
+		const realTarget = await realpath(targetPath);
+		return isWithinRealRoot(realTarget, realRoot);
+	} catch (err) {
+		return (err as NodeJS.ErrnoException).code === 'ENOENT';
+	}
+}
+
+/**
+ * True when `dirPath` either does not exist yet (and its nearest existing
+ * ancestor resolves inside `realRoot`) or is a real directory inside `realRoot`
+ * (not a symlink).
+ */
+export async function isSafeDirectoryPath(dirPath: string, realRoot: string): Promise<boolean> {
+	const rel = path.relative(realRoot, path.resolve(realRoot, dirPath));
+	if (rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) return false;
+	const parts = rel === '' ? [] : rel.split(path.sep);
+	let current = realRoot;
+	for (const part of parts) {
+		current = path.join(current, part);
+		try {
+			const stat = await lstat(current);
+			if (stat.isSymbolicLink() || !stat.isDirectory()) return false;
+			const realCurrent = await realpath(current);
+			if (!isWithinRealRoot(realCurrent, realRoot)) return false;
+		} catch (err) {
+			if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue;
+			return false;
+		}
+	}
+	return true;
+}
+
+/** Read a file inside `dir`, refusing symlinks whose target escapes it. */
+async function containedRead(dir: string, name: string, realRoot?: string): Promise<string | null> {
+	const filePath = path.join(dir, name);
+	try {
+		const stat = await lstat(filePath);
+		if (stat.isSymbolicLink() || !stat.isFile()) return null;
 		const real = await realpath(filePath);
-		if (!real.startsWith((await realpath(dir)) + path.sep)) return null;
+		const realDir = await realpath(dir);
+		if (!real.startsWith(realDir + path.sep)) return null;
+		if (realRoot && !isWithinRealRoot(real, realRoot)) return null;
 		return await readFile(real, 'utf-8');
 	} catch {
 		return null;
 	}
 }
 
-async function readOssSource(dir: string): Promise<OssSource | null> {
-	const connRaw = await containedRead(dir, 'connection.yaml');
+async function readOssSource(dir: string, realRoot: string): Promise<OssSource | null> {
+	try {
+		const stat = await lstat(dir);
+		if (stat.isSymbolicLink() || !stat.isDirectory()) return null;
+		const realDir = await realpath(dir);
+		if (!isWithinRealRoot(realDir, realRoot)) return null;
+	} catch {
+		return null;
+	}
+	const connRaw = await containedRead(dir, 'connection.yaml', realRoot);
 	if (connRaw === null) return null;
 	const conn = yaml.load(connRaw) as Record<string, unknown> | null;
 	if (!conn || typeof conn.type !== 'string') return null;
 	let options = (conn.options as Record<string, unknown>) ?? {};
-	const optionsRaw = await containedRead(dir, 'connection.options.yaml');
+	const optionsRaw = await containedRead(dir, 'connection.options.yaml', realRoot);
 	if (optionsRaw !== null) {
 		const secretOptions = yaml.load(optionsRaw) as Record<string, unknown> | null;
 		if (secretOptions) options = { ...options, ...decodeBase64Values(secretOptions) };
@@ -87,8 +145,11 @@ async function containedSqlFiles(sourceDir: string): Promise<string[]> {
 	const out: string[] = [];
 	for (const entry of await readdir(sourceDir)) {
 		if (!entry.endsWith('.sql')) continue;
+		const full = path.join(sourceDir, entry);
 		try {
-			const real = await realpath(path.join(sourceDir, entry));
+			const stat = await lstat(full);
+			if (stat.isSymbolicLink() || !stat.isFile()) continue;
+			const real = await realpath(full);
 			if (real.startsWith(realDir + path.sep)) out.push(entry);
 		} catch {
 			// broken link — skip
@@ -153,13 +214,21 @@ export async function migrateConnection(
 ): Promise<ConnectionMigrationResult> {
 	const notes: MigrationNote[] = [];
 	const sourceRefs = new Map<string, string>();
-	const sourcesDir = path.join(projectRoot, 'sources');
-	if (!existsSync(sourcesDir)) return { written: false, notes, sourceRefs };
+	let realRoot: string;
+	try {
+		realRoot = await realpath(projectRoot);
+	} catch {
+		return { written: false, notes, sourceRefs };
+	}
+	const sourcesDir = path.join(realRoot, 'sources');
+	if (!existsSync(sourcesDir) || !(await isSafeDirectoryPath(sourcesDir, realRoot))) {
+		return { written: false, notes, sourceRefs };
+	}
 
 	const sources: OssSource[] = [];
 	for (const entry of await readdir(sourcesDir, { withFileTypes: true })) {
 		if (!entry.isDirectory()) continue;
-		const source = await readOssSource(path.join(sourcesDir, entry.name));
+		const source = await readOssSource(path.join(sourcesDir, entry.name), realRoot);
 		if (source) sources.push(source);
 	}
 	if (sources.length === 0) return { written: false, notes, sourceRefs };
@@ -181,7 +250,16 @@ export async function migrateConnection(
 		});
 	}
 
-	const target = path.join(projectRoot, 'connection.yaml');
+	const target = path.join(realRoot, 'connection.yaml');
+	if (!(await isSafeTargetPath(target, realRoot))) {
+		notes.push({
+			level: 'warning',
+			message:
+				'connection.yaml: refused to read or write because it is a symlink or resolves outside the project root.'
+		});
+		return finishWithQueries(realRoot, chosen, notes, sourceRefs, dryRun);
+	}
+
 	// An existing root config that already parses as a Core connection
 	// (recognized `type:`) is the user's working setup — never replace it.
 	// Only a missing or non-Core-shaped file gets (re)written.
@@ -201,7 +279,7 @@ export async function migrateConnection(
 				level: 'info',
 				message: `existing connection.yaml (${existingType}) kept — delete it and re-run \`evidence migrate\` to regenerate from source \`${chosen.name}\`.`
 			});
-			return finishWithQueries(projectRoot, chosen, notes, sourceRefs, dryRun);
+			return finishWithQueries(realRoot, chosen, notes, sourceRefs, dryRun);
 		}
 	}
 	const config = await buildNewConnection(chosen, notes);
@@ -214,8 +292,14 @@ export async function migrateConnection(
 	if (!dryRun) {
 		await writeFile(target, yaml.dump(config, { lineWidth: -1 }), 'utf-8');
 		// The file holds plain credentials — keep it out of git.
-		const gitignorePath = path.join(projectRoot, '.gitignore');
-		if (existsSync(gitignorePath)) {
+		const gitignorePath = path.join(realRoot, '.gitignore');
+		if (!(await isSafeTargetPath(gitignorePath, realRoot))) {
+			notes.push({
+				level: 'warning',
+				message:
+					'.gitignore: refused to read or update because it is a symlink or resolves outside the project root.'
+			});
+		} else if (existsSync(gitignorePath)) {
 			const gitignore = await readFile(gitignorePath, 'utf-8');
 			const ignored = gitignore
 				.split('\n')
@@ -236,7 +320,7 @@ export async function migrateConnection(
 		}
 	}
 
-	return finishWithQueries(projectRoot, chosen, notes, sourceRefs, dryRun);
+	return finishWithQueries(realRoot, chosen, notes, sourceRefs, dryRun);
 }
 
 /**
@@ -245,7 +329,7 @@ export async function migrateConnection(
  * Runs whether or not connection.yaml was (re)written.
  */
 async function finishWithQueries(
-	projectRoot: string,
+	realRoot: string,
 	chosen: OssSource,
 	notes: MigrationNote[],
 	sourceRefs: Map<string, string>,
@@ -253,7 +337,14 @@ async function finishWithQueries(
 ): Promise<ConnectionMigrationResult> {
 	const sqlFiles = await containedSqlFiles(chosen.dir);
 	if (sqlFiles.length > 0) {
-		const queriesTarget = path.join(projectRoot, 'queries', chosen.name);
+		const queriesTarget = path.join(realRoot, 'queries', chosen.name);
+		if (!(await isSafeDirectoryPath(queriesTarget, realRoot))) {
+			notes.push({
+				level: 'warning',
+				message: `queries/${chosen.name}/: refused to write SQL files because queries/ or queries/${chosen.name}/ is a symlink or resolves outside the project root.`
+			});
+			return { written: true, notes, sourceRefs };
+		}
 		if (!dryRun) await mkdir(queriesTarget, { recursive: true });
 		let copied = 0;
 		const skipped: string[] = [];
@@ -263,6 +354,10 @@ async function finishWithQueries(
 			// even when an existing file is left in place.
 			sourceRefs.set(`${chosen.name}.${stem}`, `{{ /queries/${chosen.name}/${stem} }}`);
 			const destination = path.join(queriesTarget, file);
+			if (!(await isSafeTargetPath(destination, realRoot))) {
+				skipped.push(file);
+				continue;
+			}
 			// Never clobber query SQL the user already wrote here.
 			if (existsSync(destination)) {
 				skipped.push(file);
