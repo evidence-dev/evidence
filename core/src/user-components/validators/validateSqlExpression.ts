@@ -796,9 +796,7 @@ function validateClauseSpecificRules(
 		case 'order':
 			// Check for valid ORDER BY syntax (column [ASC|DESC], ...)
 			// Allows arithmetic operators (*, -, /) in expressions like sum(unit_price * quantity)
-			if (
-				!/^[\w\s,.()+*\-/]+(\s+(ASC|DESC))?(\s*,\s*[\w\s.()+*\-/]+(\s+(ASC|DESC))?)*$/i.test(sql)
-			) {
+			if (!ORDER_BY_SYNTAX.test(sql)) {
 				errors.push(
 					'Invalid ORDER BY syntax - should be "column [ASC|DESC], column [ASC|DESC], ..."'
 				);
@@ -815,6 +813,17 @@ function validateClauseSpecificRules(
 }
 
 // ==== CONSTANTS AND SHARED DATA STRUCTURES ====
+
+/**
+ * Characters allowed in an ORDER BY expression list ("column [ASC|DESC], ...").
+ *
+ * A single character class, so matching is linear. The previous form,
+ * `^[...,]+(\s+(ASC|DESC))?(\s*,\s*[...]+(\s+(ASC|DESC))?)*$`, accepted exactly
+ * the same strings (every optional group only uses characters already in the
+ * first class) but backtracked exponentially on a long list ending in an
+ * invalid character.
+ */
+export const ORDER_BY_SYNTAX = /^[\w\s,.()+*\-/]+$/i;
 
 /**
  * Common SQL keywords to filter out from column references
