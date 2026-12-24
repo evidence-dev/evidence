@@ -428,6 +428,31 @@ describe('loadConnectionConfig', () => {
 			}
 		});
 
+		it('accepts a postgres port from an environment variable', async () => {
+			process.env.SERVE_TEST_PG_PORT = '6543';
+			try {
+				await writeYaml(
+					`type: postgres\nhost: db.example.com\nport: \${SERVE_TEST_PG_PORT}\nuser: alice\npassword: pw\ndatabase: analytics\n`
+				);
+				const cfg = await loadConnectionConfig(workDir);
+				expect(cfg).toMatchObject({ type: 'postgres', port: 6543 });
+			} finally {
+				delete process.env.SERVE_TEST_PG_PORT;
+			}
+		});
+
+		it('rejects a non-numeric postgres port from an environment variable', async () => {
+			process.env.SERVE_TEST_PG_PORT = 'not-a-port';
+			try {
+				await writeYaml(
+					`type: postgres\nhost: db.example.com\nport: \${SERVE_TEST_PG_PORT}\nuser: alice\npassword: pw\ndatabase: analytics\n`
+				);
+				await expect(loadConnectionConfig(workDir)).rejects.toThrow(/port/);
+			} finally {
+				delete process.env.SERVE_TEST_PG_PORT;
+			}
+		});
+
 		it('preserves YAML-literal-looking secrets as strings', async () => {
 			process.env.SERVE_TEST_CH_PASSWORD = 'true';
 			try {
