@@ -1,3 +1,4 @@
+import { addMonths, endOfMonth, format, isLastDayOfMonth, parseISO } from 'date-fns';
 import type { QueryExtension, Fragment } from './sql-options';
 import type { DateRangeObject } from './date-options';
 import type { ProcessedColumnExpression } from './sql-expression-utils';
@@ -820,6 +821,23 @@ interface TemporalDateInfo {
 	// Literal date range boundaries derived from the original date_range (if provided)
 	rangeStartDate?: string;
 	rangeEndDate?: string;
+	priorRangeEndDate?: string; // rangeEndDate shifted to the prior period
+}
+
+const MONTHS_PER_GRAIN: Record<string, number> = { month: 1, quarter: 3, year: 12 };
+
+// The prior end of a range of whole months. Shifting the end date itself would stop short
+// of the month end (Feb 28 -> Jan 28).
+function shiftWholeMonthsEnd(
+	start: string,
+	end: string,
+	grain: string,
+	amount: number
+): string | undefined {
+	const months = MONTHS_PER_GRAIN[grain];
+	const endDate = parseISO(end);
+	if (!months || parseISO(start).getDate() !== 1 || !isLastDayOfMonth(endDate)) return undefined;
+	return format(endOfMonth(addMonths(endDate, months * amount)), 'yyyy-MM-dd');
 }
 
 /**
@@ -845,6 +863,8 @@ function processTemporalDateInfo(
 		whereClause: string;
 		startDate?: string;
 		endDate?: string;
+		startIso?: string;
+		endIso?: string;
 		periodGrain: string;
 		periodCount: number;
 		isToDate: boolean;
@@ -863,6 +883,8 @@ function processTemporalDateInfo(
 				whereClause: processed.whereClause,
 				startDate: processed.startDateSql,
 				endDate: processed.endDateSql,
+				startIso: processed.startDate,
+				endIso: processed.endDate,
 				periodGrain: processed.periodGrain,
 				periodCount: processed.periodCount,
 				isToDate: processed.isToDate
@@ -938,7 +960,21 @@ function processTemporalDateInfo(
 	const priorStartDate = currentStartDate
 		? da(dialect, offsetGrain, offsetAmount, currentStartDate)
 		: '';
-	const priorEndDate = currentEndDate ? da(dialect, offsetGrain, offsetAmount, currentEndDate) : '';
+	let priorRangeEndDate: string | undefined;
+	if (dateRangeInfo?.endDate) {
+		const { startIso, endIso, isToDate } = dateRangeInfo;
+		const wholeMonthsEnd =
+			startIso && endIso && !isToDate
+				? shiftWholeMonthsEnd(startIso, endIso, offsetGrain, offsetAmount)
+				: undefined;
+		priorRangeEndDate = wholeMonthsEnd
+			? dialect.dateLiteral(wholeMonthsEnd)
+			: da(dialect, offsetGrain, offsetAmount, dateRangeInfo.endDate);
+	}
+	const priorEndDate =
+		hasDateDimension && currentEndDate
+			? da(dialect, offsetGrain, offsetAmount, currentEndDate)
+			: (priorRangeEndDate ?? '');
 
 	// Build WHERE clause: use the literal date-range bounds (if provided) shifted by the same offset
 	let whereClause = '';
@@ -950,8 +986,7 @@ function processTemporalDateInfo(
 	) {
 		const dateColumnName = comparison.date_range.date;
 		const priorRangeStart = da(dialect, offsetGrain, offsetAmount, dateRangeInfo.startDate);
-		const priorRangeEnd = da(dialect, offsetGrain, offsetAmount, dateRangeInfo.endDate);
-		whereClause = `${dateColumnName} >= ${priorRangeStart} AND ${dateColumnName} <= ${priorRangeEnd}`;
+		whereClause = `${dateColumnName} >= ${priorRangeStart} AND ${dateColumnName} <= ${priorRangeEndDate}`;
 	}
 
 	const result: TemporalDateInfo = {
@@ -963,7 +998,8 @@ function processTemporalDateInfo(
 		offsetGrain,
 		offsetAmount,
 		rangeStartDate: dateRangeInfo?.startDate,
-		rangeEndDate: dateRangeInfo?.endDate
+		rangeEndDate: dateRangeInfo?.endDate,
+		priorRangeEndDate
 	};
 
 	return result;
@@ -1093,11 +1129,7 @@ function buildDateRangeDisplayColumns(
 		(dateInfo.rangeStartDate
 			? da(dialect, dateInfo.offsetGrain, dateInfo.offsetAmount, dateInfo.rangeStartDate)
 			: undefined);
-	const literalPriorEnd =
-		dateInfo.priorEndDate ??
-		(dateInfo.rangeEndDate
-			? da(dialect, dateInfo.offsetGrain, dateInfo.offsetAmount, dateInfo.rangeEndDate)
-			: undefined);
+	const literalPriorEnd = dateInfo.priorEndDate ?? dateInfo.priorRangeEndDate;
 
 	// Helper to build a date-range display expression: "MMM DD/YY - MMM DD/YY".
 	// String concatenation goes through the dialect — `||` for ClickHouse/
@@ -1163,7 +1195,7 @@ function buildDateRangeDisplayColumns(
 				: `${dateInfo.rangeStartDate}`;
 
 			const literalEnd = isPrior
-				? da(dialect, dateInfo.offsetGrain, dateInfo.offsetAmount, dateInfo.rangeEndDate)
+				? `${dateInfo.priorRangeEndDate}`
 				: `${dateInfo.rangeEndDate}`;
 
 			whenClauses.push(

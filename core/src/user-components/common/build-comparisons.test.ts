@@ -1393,3 +1393,47 @@ describe('buildComparisons (full SQL output)', () => {
 		expect(result.fragments).toMatchInlineSnapshot(`[]`);
 	});
 });
+
+describe('buildComparisons - prior period at month end', () => {
+	const priorCte = (range: string, today: Date) =>
+		buildComparisons(
+			[
+				{
+					id: '__ev_sum_sales_prior_period_comparison',
+					compare_vs: 'prior period',
+					valueColumn: 'sum(sales)',
+					valueColumnAlias: 'sum_sales',
+					date_range: { date: 'order_date', range }
+				}
+			],
+			createContext(),
+			today,
+			'sunday',
+			dialect
+		).fragments[0].cteSql;
+
+	it('should end the prior month on its last day', () => {
+		const cte = priorCte('previous month', new Date(2026, 2, 15));
+		expect(cte).toContain("order_date <= toDate('2026-01-31')");
+	});
+
+	it('should end the prior quarter on its last day', () => {
+		const cte = priorCte('previous quarter', new Date(2026, 6, 15));
+		expect(cte).toContain("order_date <= toDate('2026-03-31')");
+	});
+
+	it('should not reach into the current period when the range starts mid-month', () => {
+		const cte = priorCte('last 1 month', new Date(2026, 1, 28));
+		expect(cte).toContain("order_date <= date_add(month, -1, toDate('2026-02-28'))");
+	});
+
+	it('should compare the same number of days for a to-date range', () => {
+		const cte = priorCte('month to date', new Date(2026, 1, 28));
+		expect(cte).toContain("order_date <= date_add(month, -1, toDate('2026-02-28'))");
+	});
+
+	it('should keep a mid-month end date as it is', () => {
+		const cte = priorCte('month to date', new Date(2026, 2, 15));
+		expect(cte).toContain("order_date <= date_add(month, -1, toDate('2026-03-15'))");
+	});
+});
