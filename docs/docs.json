@@ -782,7 +782,8 @@
               "features/agent-mcp-connections",
               "features/translations",
               "features/embedded-analytics",
-              "features/scheduled-reports"
+              "features/scheduled-reports",
+              "features/cross-filtering"
             ]
           },
           {

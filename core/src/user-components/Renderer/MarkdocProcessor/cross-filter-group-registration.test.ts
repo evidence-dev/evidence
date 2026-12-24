@@ -1,21 +1,17 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from 'vitest';
 import Markdoc from '@markdoc/markdoc';
-import { Filters, type SerializedFilters } from '../../../Filters.svelte';
+import { Filters } from '../../../Filters.svelte';
 import { registerFiltersFromAST } from './register-filters';
 
-function makeFilters(crossFilter?: boolean, serialized?: SerializedFilters) {
-	return new Filters(
-		{
-			url: undefined,
-			updateUrl: undefined,
-			projectSettings: {} as never,
-			language: undefined,
-			dialect: undefined,
-			crossFilter
-		},
-		serialized
-	);
+function makeFilters() {
+	return new Filters({
+		url: undefined,
+		updateUrl: undefined,
+		projectSettings: {} as never,
+		language: undefined,
+		dialect: undefined
+	});
 }
 
 const salesChart = {
@@ -65,17 +61,11 @@ describe('cross-filter groups in custom components', () => {
 		expect(filters.filterIds).toContain('cross_filter');
 	});
 
-	it('registers nothing when the host turns cross-filtering off', () => {
+	it('registers the page-wide group alongside a named one', () => {
 		const page =
 			'---\ncross_filter: true\n---\n{% bar_chart data="orders" x="state" y="sum(total)" cross_filter="sales" /%}\n';
-		const on = makeFilters();
-		registerFiltersFromAST(Markdoc.parse(page), on);
-		expect(on.filterIds).toEqual(['cross_filter', 'cross_filter:sales']);
-
-		const off = makeFilters(false);
-		registerFiltersFromAST(Markdoc.parse(page), off);
-		expect(off.filterIds).toEqual([]);
-
-		expect(makeFilters(false, on.toSerialized()).filterIds).toEqual([]);
+		const filters = makeFilters();
+		registerFiltersFromAST(Markdoc.parse(page), filters);
+		expect(filters.filterIds).toEqual(['cross_filter', 'cross_filter:sales']);
 	});
 });

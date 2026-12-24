@@ -7,6 +7,19 @@ Cross-filtering turns your charts into filters. When it is enabled, clicking a m
 
 A selection is a selection on a **field** (`state = New York`), not on the chart you happened to click. Every component that shows that field — the map you clicked, a pie by state, a bar chart by state and channel — keeps showing all of its marks and **highlights** the selected ones, and clicking any of them edits the same selection. Components that don't show the field — KPIs, tables, charts on other fields — are **filtered** to it. So you always keep the context you selected from, and two views of the same field never fight each other.
 
+<Frame caption="Clicking West, then Office, filters the rest of the page. Clearing the pill resets it.">
+  <video
+    autoPlay
+    muted
+    loop
+    playsInline
+    controls
+    poster="/images/features/cross-filtering-poster.png"
+    src="/images/features/cross-filtering.mp4"
+    aria-label="Clicking bars in two charts filters the totals and the monthly chart, then clearing the selection resets the page"
+  />
+</Frame>
+
 This is the same interaction you get in Tableau and Power BI dashboards, and it works on any data source.
 
 ## Turning it on

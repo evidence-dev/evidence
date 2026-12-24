@@ -1,3 +1,4 @@
+import { CROSS_FILTERING_DOCS_SECTION } from '../../common/cross-filtering-docs-section';
 import { WIDTH_ATTRIBUTE } from '../../common/width-attribute';
 import type { UserComponentSchema } from '../../types';
 import { and, tableExists, validateEmptyAttributes, type Validator } from '../../validators';
@@ -111,6 +112,7 @@ export const schema = {
 	category: 'input',
 	selfClosing: true,
 	description: 'A filter component for tables with multiple condition support',
+	extraDocsSections: [CROSS_FILTERING_DOCS_SECTION],
 	attributes,
 	validate: and(tableExists('data'), validateEmptyAttributes(), validateSelectModeOverlap),
 	isFilterInput: true,

@@ -244,10 +244,8 @@ export function registerFiltersFromAST(
 		registerWorkflowPeriodFilter(filters, workflowPeriod, placedWorkflowPeriod);
 	}
 
-	if (filters.allowsCrossFilter) {
-		for (const [id, attributes] of crossFilterGroups) {
-			registerCrossFilter(filters, id, attributes);
-		}
+	for (const [id, attributes] of crossFilterGroups) {
+		registerCrossFilter(filters, id, attributes);
 	}
 
 	// Fourth pass: pre-register static externals. We do this AFTER AST-tag

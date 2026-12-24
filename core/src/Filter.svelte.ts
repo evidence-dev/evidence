@@ -284,12 +284,6 @@ export type FilterDeps = {
 	 */
 	language: MaybeGetter<string | null | undefined> | undefined;
 	/**
-	 * Whether a page may switch on cross-filtering (`cross_filter` frontmatter or attributes).
-	 * Absent means yes; Studio turns it off for organizations outside the rollout, which leaves
-	 * those attributes inert and the `?cross_filter=` URL parameter unread.
-	 */
-	crossFilter?: boolean;
-	/**
 	 * Whether queries reading an input wait for its `select_first` / `default_top_n` default
 	 * instead of running with it empty. Absent means no; Studio turns it on per organization.
 	 */

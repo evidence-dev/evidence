@@ -29,6 +29,7 @@ Most pages only need a `title`. Add other keys to override a setting for that pa
 | `cards` | boolean | Override whether components are wrapped in cards. |
 | `table_of_contents` | boolean | Override whether the table-of-contents sidebar is shown. |
 | `auto_refresh` | number (ms) | Override how often the page re-runs its queries. `0` disables it. |
+| `cross_filter` | boolean | Turn on [cross-filtering](/features/cross-filtering) for every data component on the page. Components can opt out with `cross_filter=false`. Page-only. |
 | `down_is_good` | boolean | Treat decreases as good for every delta on the page (`big_value`, `delta`, table delta columns). A component's own `down_is_good` overrides it. Page-only. |
 | `sidebar_position` | number | Order the page within its sidebar group (lower numbers first). Page-only — not a project default. |
 | `icon` | string | The icon shown next to the page in the sidebar. Page-only. |

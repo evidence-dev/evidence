@@ -49,11 +49,6 @@ export class Filters {
 			.map(([id, _]) => id);
 	}
 
-	/** Whether `cross_filter` frontmatter and attributes may register a cross-filter group here. */
-	get allowsCrossFilter(): boolean {
-		return this.deps.crossFilter !== false;
-	}
-
 	constructor(
 		private readonly deps: FilterDeps,
 		serialized: SerializedFilters = {}
@@ -191,7 +186,6 @@ export class Filters {
 	): [filterId: string, Filter][] {
 		return Object.entries(serialized)
 			.map<[string, Filter] | undefined>(([id, serializedFilter]) => {
-				if (deps.crossFilter === false && isReservedCrossFilterId(id)) return;
 				const FilterClass = getFilterClassByUserComponentName(
 					serializedFilter.init.userComponentName
 				);

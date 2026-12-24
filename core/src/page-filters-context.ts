@@ -11,7 +11,6 @@ export const createPageFiltersContext = (
 	opts?: {
 		url?: () => URL;
 		updateUrl?: (url: URL) => void;
-		crossFilter?: boolean;
 		holdForInputDefaults?: boolean;
 	}
 ): Filters => {
@@ -25,7 +24,6 @@ export const createPageFiltersContext = (
 			projectSettings: getProjectSettingsContext(),
 			dialect: () => connection.dialect,
 			language: () => locale.language,
-			crossFilter: opts?.crossFilter,
 			holdForInputDefaults: opts?.holdForInputDefaults
 		},
 		serializedFilters

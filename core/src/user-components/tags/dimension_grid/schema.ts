@@ -1,3 +1,4 @@
+import { CROSS_FILTERING_DOCS_SECTION } from '../../common/cross-filtering-docs-section';
 import type { UserComponentSchema } from '../../types';
 import {
 	and,
@@ -20,6 +21,7 @@ export const schema = {
 	keywords: ['facet filter', 'dimension filter', 'multi-select grid'],
 	description:
 		'Display an interactive grid of dimension columns with aggregated metrics and bar visualizations for filtering',
+	extraDocsSections: [CROSS_FILTERING_DOCS_SECTION],
 	attributes: {
 		id: {
 			type: String,
