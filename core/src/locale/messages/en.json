@@ -48,6 +48,8 @@
 	"table.fullscreen": "Fullscreen",
 	"table.exit_fullscreen": "Exit fullscreen",
 	"table.download_data": "Download data",
+	"table.exported_first": "Exported the first {{shown}} rows, which are the ones loaded so far",
+	"table.exported_first_of": "Exported the first {{shown}} of {{total}} rows, which are the ones loaded so far",
 	"table.dialog_title": "Table",
 
 	"filter.title": "Filter",

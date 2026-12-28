@@ -7,7 +7,8 @@
 		/** First and last row in view, counted from 1. */
 		first: number;
 		last: number;
-		total: number;
+		/** Undefined while it isn't known. */
+		total: number | undefined;
 		/** Rows that can be scrolled to, when a table has more than a browser can. */
 		limit: number;
 		scrolled: boolean;
@@ -21,13 +22,16 @@
 	const localeContext = getLocaleContext();
 	const { t } = localeContext;
 	const count = (value: number) => localeContext.formatValue(value, 'num0');
+	const range = $derived({ start: count(first), end: count(last) });
 </script>
 
 <div class="text-muted-foreground flex min-h-6 items-center gap-1 pl-1 text-xs">
-	<span
-		>{t('table.rows_range', { start: count(first), end: count(last), total: count(total) })}</span
-	>
-	{#if limit < total}
+	<span>
+		{total === undefined
+			? t('table.rows_range_unbounded', range)
+			: t('table.rows_range', { ...range, total: count(total) })}
+	</span>
+	{#if total !== undefined && limit < total}
 		<span>· {t('table.rows_limited', { shown: count(limit), total: count(total) })}</span>
 	{/if}
 	{#if scrolled}

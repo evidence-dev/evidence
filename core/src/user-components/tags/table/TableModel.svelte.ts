@@ -115,6 +115,7 @@ export class TableModel extends UserComponentModel<TableModelGenerics> {
 
 		this.rowChunks = new RowChunks<DataPoint>({
 			firstRows: () => this.query.result?.rows as DataPoint[] | undefined,
+			count: () => this.query.currentCount,
 			identity: () => this.query.sql,
 			chunkSize: SCROLL_CHUNK_ROWS,
 			ready: () => this.query.resultIsCurrent,

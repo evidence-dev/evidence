@@ -11,7 +11,8 @@ import {
 	resolveOrderByGrains,
 	isBareIdentifier,
 	isColumnInSelect,
-	hasAgg
+	hasAgg,
+	orderByResultColumns
 } from './sql-expression-utils';
 
 /**
@@ -780,21 +781,28 @@ export function generateSQLQuery(
 		coreQuery = mainQuerySql;
 	}
 
+	// Joins and subqueries may lose the order, so a page that has to fit the others repeats it
+	const outerOrder =
+		config.stablePages && order && (needsSubquery || allFragments.length > 0)
+			? orderByResultColumns(order, processedColumns, dialect)
+			: undefined;
+	const outerOrderClause = outerOrder ? `ORDER BY ${outerOrder} ` : '';
+
 	// Apply final subquery/search/pagination logic uniformly
 	let sql: string;
 	if (needsSubquery) {
 		const outerWhere = searchSql ? `WHERE ${searchSql}` : '';
-		// The outer wrapper has no ORDER BY of its own (any ordering lives inside
+		// The outer wrapper usually has no ORDER BY of its own (any ordering lives inside
 		// `coreQuery`), so T-SQL dialects must synthesise one for OFFSET/FETCH.
 		const paginationClause = dialect.rowLimitClause({
 			limit: outerLimit,
 			offset: outerOffset,
-			hasOrderBy: false
+			hasOrderBy: !!outerOrderClause
 		});
 		// Alias the derived table (`AS evidence_paged`) — T-SQL/Fabric requires a
 		// derived-table alias; it's a harmless no-op for ClickHouse/Snowflake/BigQuery.
 		sql = normalizeWhitespace(
-			`SELECT * FROM (${coreQuery}) AS evidence_paged ${outerWhere} ${paginationClause}`.trim()
+			`SELECT * FROM (${coreQuery}) AS evidence_paged ${outerWhere} ${outerOrderClause}${paginationClause}`.trim()
 		);
 	} else {
 		const paginationClause = dialect.rowLimitClause({
@@ -802,7 +810,7 @@ export function generateSQLQuery(
 			offset: outerOffset,
 			hasOrderBy: !!orderClause
 		});
-		sql = normalizeWhitespace(`${coreQuery} ${paginationClause}`.trim());
+		sql = normalizeWhitespace(`${coreQuery} ${outerOrderClause}${paginationClause}`.trim());
 	}
 
 	return { sql };

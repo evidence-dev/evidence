@@ -7,10 +7,10 @@
  *   sit at the outside, so nested groups stack in the order they are read.
  */
 
+import { getSubtotalGroupKey, type CollapsibleRow } from './table-collapsible';
 import type { RowOffsets } from './table-row-offsets';
 
 const KEY_SEPARATOR = '|~|';
-const GROUPED = '[[GROUPED]]';
 
 /** Frozen subtotals may cover this much of the visible rows; deeper levels scroll as usual. */
 const MAX_FROZEN_SHARE = 0.4;
@@ -73,11 +73,10 @@ export function planFrozenRows(
 	if (subtotals) {
 		const step = subtotalEdge === 'top' ? 1 : -1;
 		rows.forEach((row, index) => {
-			if (row.render_type !== 'row_subtotal' || !row.__dimKey) return;
-			const level = row.__dimKey.split(KEY_SEPARATOR).indexOf(GROUPED);
-			if (level <= 0) return;
-			const groupPrefix = row.__dimKey.slice(0, row.__dimKey.indexOf(KEY_SEPARATOR + GROUPED));
-			const inGroup = (i: number) => rows[i]?.__dimKey?.startsWith(groupPrefix + KEY_SEPARATOR);
+			const groupKey = getSubtotalGroupKey(row as CollapsibleRow);
+			if (groupKey === null) return;
+			const level = groupKey.split(KEY_SEPARATOR).length;
+			const inGroup = (i: number) => rows[i]?.__dimKey?.startsWith(groupKey + KEY_SEPARATOR);
 			if (!inGroup(index + step)) return;
 			while (levels.length < level) levels.push(new Int32Array(rows.length).fill(-1));
 			for (let i = index; inGroup(i); i += step) levels[level - 1][i] = index;

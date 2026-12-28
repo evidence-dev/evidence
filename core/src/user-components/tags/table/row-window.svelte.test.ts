@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { flushSync, untrack } from 'svelte';
+import { flushSync, tick, untrack } from 'svelte';
 import { GAP_ABOVE, GAP_BELOW, RowWindow } from './row-window.svelte';
 import { planFrozenRows } from './table-frozen-rows';
 
@@ -18,7 +18,8 @@ beforeAll(() => {
 				this.#callback = callback;
 			}
 			observe() {
-				this.#callback();
+				// Browsers call back later, outside the effect that attaches
+				untrack(this.#callback);
 			}
 			disconnect() {}
 		}
@@ -47,8 +48,7 @@ function setup(count: number, { total = false }: { total?: boolean } = {}) {
 	let rowWindow!: RowWindow;
 	cleanup = $effect.root(() => {
 		rowWindow = new RowWindow({ count: () => count, keyAt: (index) => index, plan: () => plan });
-		// Browsers call the observer later, outside this effect
-		$effect(() => untrack(() => rowWindow.attach(scroller)));
+		$effect(() => rowWindow.attach(scroller));
 	});
 	flushSync();
 
@@ -136,16 +136,55 @@ describe('RowWindow', () => {
 		expect(heightOfDrawn(rowWindow)).toBe(1001 * ROW);
 	});
 
-	it('adopts the measured row height, keeping the same row in view', () => {
+	it('adopts the measured row height, keeping the same row in view', async () => {
 		const { rowWindow, scroller, scrollTo, layOut } = setup(1000);
 		layOut(() => 40);
 		scrollTo(32 * ROW);
 		expect(rowWindow.rowHeight).toBe(40);
 		expect(rowWindow.firstVisible).toBe(32);
+		await tick();
 		expect(scroller.scrollTop).toBe(32 * 40);
 	});
 
-	it('keeps the rows in view still when rows above them turn out taller', () => {
+	it('keeps its place when taller rows make the table grow', async () => {
+		const { rowWindow, scroller, scrollTo, layOut } = setup(10_000);
+		// Like a browser: no scrolling past the end of what is drawn so far
+		let drawnHeight = 10_000 * ROW;
+		let position = 0;
+		Object.defineProperty(scroller, 'scrollTop', {
+			get: () => position,
+			set: (value: number) => (position = Math.min(value, drawnHeight - VIEW))
+		});
+		$effect.root(() => {
+			$effect(() => void (drawnHeight = heightOfDrawn(rowWindow)));
+		});
+		scrollTo(9000 * ROW);
+		layOut(() => 41);
+		scrollTo(9010 * ROW);
+		await tick();
+		expect(rowWindow.rowHeight).toBe(41);
+		expect(scroller.scrollTop).toBe(9010 * 41);
+		scroller.dispatchEvent(new Event('scroll'));
+		flushSync();
+		expect(rowWindow.firstVisible).toBe(9010);
+	});
+
+	it('measures rows again when only their order has changed', () => {
+		// Only scrolls because some rows are taller than usual
+		const { rowWindow, layOut } = setup(14);
+		const heights = (index: number) => (index < 6 ? 75 : ROW);
+		expect(rowWindow.scrollable).toBe(false);
+		layOut(heights);
+		rowWindow.reset();
+		flushSync();
+		expect(rowWindow.scrollable).toBe(true);
+		layOut((index) => heights(13 - index));
+		rowWindow.reset();
+		flushSync();
+		expect(rowWindow.scrollable).toBe(true);
+	});
+
+	it('keeps the rows in view still when rows above them turn out taller', async () => {
 		const { rowWindow, scroller, scrollTo, layOut } = setup(1000);
 		scrollTo(500 * ROW);
 		const before = rowWindow.firstVisible;
@@ -153,6 +192,7 @@ describe('RowWindow', () => {
 		layOut((index) => (index < before && index >= before - 3 ? ROW + 20 : ROW));
 		scrollTo(500 * ROW + 1);
 		scrollTo(500 * ROW + 5 * ROW);
+		await tick();
 		expect(scroller.scrollTop).toBe(500 * ROW + 5 * ROW + 3 * 20);
 		expect(rowWindow.firstVisible).toBe(before + 5);
 	});

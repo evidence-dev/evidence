@@ -12,6 +12,7 @@ import { Query, type QueryDependencies } from './Query.svelte';
 import type { QueryResult } from './user-components/interfaces/query-service';
 import { ClickHouseDialect, RedshiftDialect, SqlServerDialect } from './sql-dialect';
 import { processColumnExpression } from './user-components/common/sql-expression-utils';
+import { generateSQLQuery, type SQLQueryConfig } from './user-components/common/sql-options';
 import { MetricsCatalog } from './metrics/metrics-catalog';
 import { resolveMetric } from './metrics/resolve-metric';
 import { buildBigValueSQLConfig } from './user-components/tags/bigvalue/build-bigvalue-sql';
@@ -392,6 +393,46 @@ metrics:
 	});
 });
 
+describe('pages of a query that joins or wraps another', () => {
+	const dialect = new ClickHouseDialect();
+	const column = (value: string, type: 'dimension' | 'measure') =>
+		processColumnExpression({ value, type }, dialect)!;
+
+	function pageSql(config: Partial<SQLQueryConfig>): string {
+		return generateSQLQuery(
+			{
+				tableExpressionName: 'plain_pages.orders',
+				columns: [column('region', 'dimension'), column('sum(id)', 'measure')],
+				hasMeasures: true,
+				order: 'sum(id) desc, region',
+				stablePages: true,
+				page_size: 500,
+				offset: 500,
+				...config
+			} as SQLQueryConfig,
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			dialect
+		).sql!;
+	}
+	/** The part that runs last, which alone decides the order. */
+	const outside = (sql: string) => sql.slice(sql.lastIndexOf(')') + 1);
+
+	it('orders the result, not only the query inside', () => {
+		expect(outside(pageSql({ limit: 5000 }))).toContain('ORDER BY "sum_id" desc, "region" LIMIT');
+	});
+
+	it('leaves the order alone where one page shows at a time', () => {
+		expect(outside(pageSql({ limit: 5000, stablePages: false }))).not.toContain('ORDER BY');
+	});
+
+	it('does not order by what the query inside keeps to itself', () => {
+		expect(outside(pageSql({ limit: 5000, order: 'max(day)' }))).not.toContain('ORDER BY');
+	});
+});
+
 describe('pages of a plain table that scrolls', () => {
 	const ROWS = 6000;
 	const PAGE = 500;
@@ -408,8 +449,12 @@ describe('pages of a plain table that scrolls', () => {
 		{ name: 'tags', clickhouseType: 'Array(String)', jsType: 'object' as const }
 	];
 
-	function setup(order: string | undefined) {
-		const state = $state({ order, source: '(select * from plain_pages.orders)' });
+	function setup(
+		order: string | undefined,
+		source = '(select * from plain_pages.orders)',
+		answer: (sql: string) => Promise<string | void> = async () => {}
+	) {
+		const state = $state({ order, source });
 		const requests: { sql: string; noCache?: boolean }[] = [];
 		let instance!: Query<{ id: string; region: string }>;
 		const cleanup = $effect.root(() => {
@@ -430,6 +475,8 @@ describe('pages of a plain table that scrolls', () => {
 						dialect: new ClickHouseDialect(),
 						query: (async (sql: string, options?: { noCache?: boolean }) => {
 							requests.push({ sql, noCache: options?.noCache });
+							const error = await answer(sql);
+							if (error) return { ...queryResult(), error };
 							const rows = queryClickHouse(sql)
 								.split('\n')
 								.filter(Boolean)
@@ -468,26 +515,85 @@ describe('pages of a plain table that scrolls', () => {
 	it('orders the first page like the others, by columns that can be sorted', async () => {
 		const { instance, loaded, cleanup } = setup('region desc');
 		await loaded();
-		const order = 'ORDER BY region desc, id LIMIT';
+		const order = 'ORDER BY region desc, "id" LIMIT';
 		expect(instance.nonPivotCheckQuery).toContain(order);
 		expect(instance.paginationForcedQuery).toContain(order);
 		expect(instance.sql).toBe(instance.nonPivotCheckQuery);
 		cleanup();
 	});
 
-	it('keeps the order of the source when the table has none', async () => {
-		const { instance, requests, loaded, cleanup } = setup(undefined);
+	it.each([
+		['a query', '(select * from plain_pages.orders order by id desc)'],
+		// How a named query on the page reaches a table
+		['a named query', '(select * from plain_pages.orders order by id desc) "__ev_inline_recent"']
+	])('keeps the order of %s when the table has none', async (_label, source) => {
+		const { instance, requests, loaded, cleanup } = setup(undefined, source);
 		await loaded();
 		expect(instance.nonPivotCheckQuery).not.toContain('ORDER BY');
 		expect(instance.paginationForcedQuery).not.toContain('ORDER BY');
+		expect(instance.result!.rows[0].id).toBe(String(ROWS - 1));
 		expect(requests.filter(({ sql }) => sql === instance.sql)).toHaveLength(1);
+		cleanup();
+	});
+
+	it('settles on an order when neither the table nor its source has one', async () => {
+		const { instance, requests, loaded, cleanup } = setup(undefined);
+		await loaded();
+		const pages = [instance.result!.rows];
+		for (let offset = PAGE; offset < ROWS; offset += PAGE) {
+			pages.push(await instance.fetchPage(offset, { signal }));
+		}
+		cleanup();
+		expect(requests.at(-1)!.sql).toContain('ORDER BY "id", "region"');
+		// The rows shown first are already in that order, so they don't change after a moment
+		expect(instance.sql).toBe(instance.nonPivotCheckQuery);
+		expect(new Set(pages.flat().map(({ id }) => id)).size).toBe(ROWS);
+	});
+
+	it('shows the rows as they come when settling ties fails, however long that takes', async () => {
+		const { instance, requests, loaded, cleanup } = setup(undefined, undefined, async (sql) => {
+			if (!sql.includes('ORDER BY')) return;
+			await new Promise((resolve) => setTimeout(resolve, 50));
+			return 'memory limit exceeded';
+		});
+		await loaded();
+		expect(instance.error).toBeNull();
+		expect(instance.paginationForced).toBe(true);
+		expect(instance.result!.rows).toHaveLength(PAGE);
+		await instance.fetchPage(PAGE, { signal });
+		expect(requests.filter(({ sql }) => sql.includes('ORDER BY'))).toHaveLength(1);
+		cleanup();
+	});
+
+	it('goes back to rows as they come when settling ties fails later on', async () => {
+		let fails = false;
+		const { instance, state, loaded, cleanup } = setup('region', undefined, async (sql) =>
+			fails && sql.includes('ORDER BY region desc, "id"') ? 'memory limit exceeded' : undefined
+		);
+		await loaded();
+		fails = true;
+		state.order = 'region desc';
+		await loaded();
+		expect(instance.error).toBeNull();
+		expect(instance.sql).toContain('ORDER BY region desc LIMIT');
+		cleanup();
+	});
+
+	it('sorts slowly without starting over', async () => {
+		const { instance, requests, loaded, cleanup } = setup(undefined, undefined, async (sql) => {
+			if (sql.includes('ORDER BY')) await new Promise((resolve) => setTimeout(resolve, 50));
+		});
+		await loaded();
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(instance.sql).toContain('ORDER BY');
+		expect(requests.filter(({ sql }) => sql.includes('ORDER BY'))).toHaveLength(1);
 		cleanup();
 	});
 
 	it('does not order by columns that an edited source may no longer have', async () => {
 		const { instance, state, loaded, cleanup } = setup('region');
 		await loaded();
-		expect(instance.nonPivotCheckQuery).toContain('ORDER BY region, id');
+		expect(instance.nonPivotCheckQuery).toContain('ORDER BY region, "id"');
 		state.source = '(select region from plain_pages.orders)';
 		flushSync();
 		expect(instance.nonPivotCheckQuery).toContain('ORDER BY region LIMIT');
@@ -501,6 +607,103 @@ describe('pages of a plain table that scrolls', () => {
 		expect(requests.at(-1)!.noCache).toBe(false);
 		await instance.fetchPage(PAGE, { signal, noCache: true });
 		expect(requests.at(-1)!.noCache).toBe(true);
+		cleanup();
+	});
+});
+
+describe('count of a table that shows part of its rows', () => {
+	const ROWS = 3000;
+	queryClickHouse('CREATE DATABASE IF NOT EXISTS row_count');
+	queryClickHouse(
+		'CREATE OR REPLACE TABLE row_count.orders (id Int64, region String) ENGINE = MergeTree ORDER BY id'
+	);
+	queryClickHouse(
+		`INSERT INTO row_count.orders SELECT number, if(number < 100, 'East', 'West') FROM numbers(${ROWS})`
+	);
+	const dialect = new ClickHouseDialect();
+
+	function setup(columns: string[] = []) {
+		const state = $state({ search: '', countFails: false });
+		let instance!: Query<{ id: string }>;
+		const cleanup = $effect.root(() => {
+			instance = new Query(
+				() => ({
+					tableExpressionName: 'row_count.orders',
+					columns: columns
+						.map((value) => processColumnExpression({ value, type: 'dimension' }, dialect))
+						.filter((c) => c !== null),
+					search: { term: state.search, columns: ['region'] },
+					subtotals: columns.length > 0,
+					stablePages: true,
+					page_size: 500
+				}),
+				{
+					...makeDeps(async () => queryResult()),
+					connection: {
+						id: 'default',
+						type: 'managed',
+						dialect,
+						query: (async (sql: string) => {
+							const isCount = sql.includes('total_count');
+							if (isCount && state.countFails) return { ...queryResult(), error: 'out of memory' };
+							const lines = queryClickHouse(sql).split('\n').filter(Boolean);
+							return queryResult(
+								isCount ? [{ total_count: Number(lines[0]) }] : lines.map((id) => ({ id }))
+							);
+						}) as never
+					}
+				},
+				{ count: true, exceedRowLimitBehavior: 'paginate', debounce: 0 }
+			);
+		});
+		const countIs = (count: number | undefined) =>
+			vi.waitFor(() => {
+				flushSync();
+				expect(instance.resultIsCurrent).toBe(true);
+				expect(instance.count).toBe(count);
+			});
+		return { instance, state, countIs, cleanup };
+	}
+
+	it('counts all rows again after a search is cleared', async () => {
+		const { state, countIs, cleanup } = setup();
+		await countIs(ROWS);
+		state.search = 'East';
+		await countIs(100);
+		state.search = '';
+		await countIs(ROWS);
+		cleanup();
+	});
+
+	it('tells the count of these rows from that of the previous ones', async () => {
+		const { instance, state, countIs, cleanup } = setup();
+		await countIs(ROWS);
+		expect(instance.currentCount).toBe(ROWS);
+		state.search = 'West';
+		flushSync();
+		expect(instance.count).toBe(ROWS);
+		expect(instance.currentCount).toBeUndefined();
+		await vi.waitFor(() => {
+			flushSync();
+			expect(instance.currentCount).toBe(ROWS - 100);
+		});
+		cleanup();
+	});
+
+	it('leaves out the total rows, which pages come without', () => {
+		const { instance, cleanup } = setup(['id']);
+		expect(queryClickHouse(instance.countQuery!).trim()).toBe(String(ROWS));
+		cleanup();
+	});
+
+	it('is unknown when counting fails, not that of other rows', async () => {
+		const { state, countIs, cleanup } = setup();
+		await countIs(ROWS);
+		state.search = 'East';
+		await countIs(100);
+		state.countFails = true;
+		state.search = '';
+		await countIs(undefined);
 		cleanup();
 	});
 });

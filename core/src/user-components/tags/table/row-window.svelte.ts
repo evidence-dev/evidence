@@ -1,4 +1,5 @@
-import { flushSync, untrack } from 'svelte';
+import { flushSync, tick, untrack } from 'svelte';
+import { keepUnlessChanged } from './keep-unless-changed';
 import { RowOffsets } from './table-row-offsets';
 import { frozenRowsAt, type FrozenRow, type FrozenRowPlan } from './table-frozen-rows';
 
@@ -50,6 +51,7 @@ export class RowWindow {
 	readonly #ownHeights = new Map<RowKey, number>();
 	#ownHeightsVersion = $state(0);
 	#measured = false;
+	#resets = $state(0);
 
 	constructor(source: RowWindowSource) {
 		this.#source = source;
@@ -113,9 +115,6 @@ export class RowWindow {
 
 	readonly scrollable: boolean = $derived.by(() => this.#offsets.total > this.#viewHeight + 1);
 	readonly scrolled: boolean = $derived(this.#scrollTop > 0);
-	readonly atEnd: boolean = $derived.by(
-		() => this.#scrollTop + this.#viewHeight >= this.#offsets.total - 1
-	);
 
 	/** The first and last row in view, not counting rows that only show because they are frozen. */
 	readonly firstVisible: number = $derived.by(() => {
@@ -178,6 +177,10 @@ export class RowWindow {
 		return this.#sticky[index];
 	}
 
+	get printing() {
+		return this.#printing;
+	}
+
 	get rowHeight() {
 		return this.#rowHeight;
 	}
@@ -213,7 +216,7 @@ export class RowWindow {
 		if (table) observer.observe(table);
 
 		$effect(() => {
-			void this.drawn;
+			void [this.drawn, this.#resets];
 			untrack(() => this.#measureRows(scroller));
 		});
 
@@ -243,6 +246,7 @@ export class RowWindow {
 		this.#ownHeights.clear();
 		this.#ownHeightsVersion++;
 		this.#measured = false;
+		this.#resets++;
 		this.#scrollTo(0);
 	}
 
@@ -266,7 +270,8 @@ export class RowWindow {
 	#measureRows(scroller: HTMLElement): void {
 		if (this.#printing) return;
 		const heights = new Map<number, number>();
-		for (const row of scroller.querySelectorAll<HTMLElement>('tbody > tr[data-row]')) {
+		for (const row of scroller.querySelector('table')?.tBodies[0]?.rows ?? []) {
+			if (row.dataset.row === undefined) continue;
 			const { height } = row.getBoundingClientRect();
 			if (height > 0) heights.set(Number(row.dataset.row), height);
 		}
@@ -298,28 +303,26 @@ export class RowWindow {
 
 		// Rows above the view turned out taller or shorter than assumed: keep what's in view still.
 		const shift = this.#offsets.top(anchor) - anchorTop;
-		if (this.#scrollTop > 0 && Math.abs(shift) >= 1) this.#scrollTo(this.#scrollTop + shift);
+		if (this.#scrollTop === 0 || Math.abs(shift) < 1) return;
+		const scrollTop = this.#scrollTop + shift;
+		this.#scrollTop = scrollTop;
+		// Browsers don't scroll past the end, so the table has to grow to its new height first
+		tick().then(() => {
+			if (this.#scroller && this.#scrollTop === scrollTop) this.#scroller.scrollTop = scrollTop;
+		});
 	}
 }
 
-/** Returns the previous value while the new one is equal, so nothing downstream redraws. */
-function keepUnlessChanged<T>(compute: () => T): () => T {
-	let previous: { value: T; key: string } | undefined;
-	return () => {
-		const value = compute();
-		const key = JSON.stringify(value);
-		if (previous?.key !== key) previous = { value, key };
-		return previous.value;
-	};
-}
-
+/** Not rounded: over thousands of rows, a hundredth of a pixel would add up. */
 function mostCommon(values: Iterable<number>): number {
 	const counts = new Map<number, number>();
 	let best = 0;
+	let bestCount = 0;
 	for (const value of values) {
-		const rounded = Math.round(value * 100) / 100;
-		counts.set(rounded, (counts.get(rounded) ?? 0) + 1);
-		if (!counts.has(best) || counts.get(rounded)! > counts.get(best)!) best = rounded;
+		const rounded = Math.round(value * 100);
+		const count = (counts.get(rounded) ?? 0) + 1;
+		counts.set(rounded, count);
+		if (count > bestCount) [best, bestCount] = [value, count];
 	}
 	return best;
 }

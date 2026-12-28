@@ -34,6 +34,8 @@ import {
  */
 export class FabricDialect implements SqlDialect {
 	readonly name: string = 'fabric';
+	/** The legacy TEXT type. */
+	readonly unsortableTypes: ReadonlySet<string> = new Set(['text']);
 
 	dateGrain(grain: string, column: string, _firstDayOfWeek: 'sunday' | 'monday'): string {
 		// NOTE on week handling: T-SQL's week boundary (DATETRUNC(week, ...),

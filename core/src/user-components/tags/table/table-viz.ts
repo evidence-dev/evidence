@@ -1,5 +1,6 @@
 import chroma from 'chroma-js';
 import type { DataPoint } from '../../types';
+import type { ColumnMetaItem, PivotRow } from '../../common/pivot-utils';
 import { logger } from '../../../shims/logger';
 import {
 	createColorScale,
@@ -170,7 +171,6 @@ export function calculateColorStyles(
 	return calculateColorStylesFromHex(getColorForValue(queryValue, scaleResult));
 }
 
-import type { ColumnMetaItem } from '../../common/pivot-utils';
 import { BASE_AUTO_FORMATS } from '../../formatValue';
 
 interface TableRow {
@@ -367,4 +367,55 @@ export function calculateVizRanges({
 	}
 
 	return ranges;
+}
+
+export type BarLayout = {
+	/** Where the line at zero goes, if it shows. */
+	zeroLine?: string;
+	bar?: { class: string; style: string };
+};
+
+/** Works out what the bars of a column have in common once, then lays out the bar of a row. */
+export function createBarLayout(
+	columnMeta: ColumnMetaItem,
+	range: VizRange
+): (row: PivotRow) => BarLayout | null {
+	const { fit_to_data: fitToData, bar_color, bar_color_negative } = columnMeta.bar_options ?? {};
+	const min = fitToData ? range.min : Math.min(range.min, 0);
+	const max = fitToData ? range.max : Math.max(range.max, 0);
+	const size = max - min;
+	const zeroPosition = size > 0 ? (0 - min) / size : 0;
+	const zeroPercent = Math.max(0, Math.min(100, zeroPosition * 100));
+	const zeroLine = fitToData ? undefined : `left: ${zeroPercent}%;`;
+	const hasOwnColor = Boolean(bar_color || bar_color_negative);
+
+	return (row) => {
+		const value = Number(row[columnMeta.key]);
+		const isSubtotal = row.render_type === 'row_subtotal';
+		if (isNaN(value) || row.render_type === 'row_total') return null;
+		if (isSubtotal && columnMeta.viz_include_subtotals === false) return null;
+		if (value === 0 && !fitToData) return { zeroLine };
+
+		const isNegative = value < 0;
+		const width = (Math.abs(value) / size) * 100;
+		const position = fitToData
+			? `left: 0%; width: ${((value - min) / size) * 100}%; max-width: calc(100% - 4px);`
+			: isNegative
+				? `right: calc(100% - ${zeroPercent}%); width: ${width}%; max-width: calc(${zeroPercent}% - 4px);`
+				: `left: calc(${zeroPercent}%); width: ${width}%; max-width: calc(100% - ${zeroPercent}% - 4px);`;
+		const color = isNegative ? bar_color_negative || bar_color : bar_color;
+		let themeColor = '';
+		if (!hasOwnColor && row.render_type === 'cell_data') {
+			themeColor = isNegative ? 'bg-(--theme-negative)/85' : 'bg-(--theme-table-bar)';
+		} else if (!hasOwnColor && isSubtotal && row.subtotal_level !== null) {
+			themeColor = isNegative ? 'bg-(--theme-negative)' : 'bg-(--theme-table-bar)';
+		}
+		return {
+			zeroLine,
+			bar: {
+				class: `absolute top-0.5 bottom-0.5 opacity-40 ${themeColor}`.trim(),
+				style: `${position} ${color ? `background-color: ${color};` : ''}`
+			}
+		};
+	};
 }

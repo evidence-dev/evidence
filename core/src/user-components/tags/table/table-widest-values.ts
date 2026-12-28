@@ -1,45 +1,47 @@
 /**
  * The values that decide how wide each column gets.
  *
- * A scrolling table only draws the rows in view, and a column is as wide as its widest drawn cell,
- * so columns would keep changing width as rows come and go. Putting each column's widest values in
+ * A scrolling table only draws the cells in view, and a column is as wide as its widest drawn cell,
+ * so columns would keep changing width as cells come and go. Putting each column's widest values in
  * its header, invisibly, gives it its final width from the start.
  */
 
 /** Letters differ in width, so the longest text isn't always the widest: keep the runners-up. */
 const CANDIDATES = 3;
+/** Commas and points are narrower than digits, so a slightly shorter number can be wider. */
+const PUNCTUATION = 2;
 
 type Row = Record<string, unknown>;
 
-export type WideValue<R extends Row = Row> = { row: R; bold: boolean };
+export type WideValue = { text: string; bold: boolean };
 
-/** Rows holding each column's longest text, lowest and highest number, or a date in every month. */
+/** A column's longest texts and numbers, or a date in every month, as `format` shows them. */
 export function findWidestValues<R extends Row>(
 	rows: readonly R[],
-	columns: readonly string[]
-): Map<string, WideValue<R>[]> {
-	const widest = new Map<string, WideValue<R>[]>();
-	for (const column of columns) {
-		// Totals are bold and usually the largest numbers, so they are measured on their own.
-		const plain = new Candidates<R>(column);
-		const bold = new Candidates<R>(column);
-		for (const row of rows) {
-			const isTotal = row.render_type === 'row_total' || row.render_type === 'row_subtotal';
-			(isTotal ? bold : plain).add(row);
-		}
-		widest.set(column, [
-			...plain.rows().map((row) => ({ row, bold: false })),
-			...bold.rows().map((row) => ({ row, bold: true }))
-		]);
+	column: string,
+	format: (row: R) => string
+): WideValue[] {
+	// Totals are bold and usually the largest numbers, so they are measured on their own.
+	const plain = new Candidates<R>(column);
+	const bold = new Candidates<R>(column);
+	for (const row of rows) {
+		const isTotal = row.render_type === 'row_total' || row.render_type === 'row_subtotal';
+		(isTotal ? bold : plain).add(row);
 	}
-	return widest;
+	return [
+		...plain.texts(format).map((text) => ({ text, bold: false })),
+		...bold.texts(format).map((text) => ({ text, bold: true }))
+	];
 }
 
 class Candidates<R extends Row> {
 	readonly #column: string;
 	readonly #longest: { row: R; text: string }[] = [];
-	#lowest: R | undefined;
-	#highest: R | undefined;
+	/**
+	 * The smallest and largest number of every length. Formats can write 3,723 out but shorten 9,971
+	 * to 10k and 108,000 to 108k, so the largest number isn't always the widest.
+	 */
+	readonly #byDigits = new Map<number, { smallest: R; largest: R; min: number; max: number }>();
 	/** Dates are all equally long until they are formatted, when the month's name sets the width. */
 	readonly #byMonth = new Map<number, { row: R; day: number }>();
 
@@ -51,8 +53,13 @@ class Candidates<R extends Row> {
 		const value = row[this.#column];
 		if (value === null || value === undefined) return;
 		if (typeof value === 'number') {
-			if (!this.#lowest || value < Number(this.#lowest[this.#column])) this.#lowest = row;
-			if (!this.#highest || value > Number(this.#highest[this.#column])) this.#highest = row;
+			const size = Math.abs(value);
+			const digits = size < 1 ? 1 : Math.floor(Math.log10(size)) + 1;
+			const key = value < 0 ? -digits : digits;
+			const current = this.#byDigits.get(key);
+			if (!current) this.#byDigits.set(key, { smallest: row, largest: row, min: size, max: size });
+			else if (size < current.min) Object.assign(current, { smallest: row, min: size });
+			else if (size > current.max) Object.assign(current, { largest: row, max: size });
 			return;
 		}
 		const date = toDate(value);
@@ -72,12 +79,22 @@ class Candidates<R extends Row> {
 		this.#longest.length = Math.min(this.#longest.length, CANDIDATES);
 	}
 
-	rows(): R[] {
-		const rows = new Set(this.#longest.map(({ row }) => row));
-		for (const { row } of this.#byMonth.values()) rows.add(row);
-		if (this.#lowest) rows.add(this.#lowest);
-		if (this.#highest) rows.add(this.#highest);
-		return [...rows];
+	texts(textOf: (row: R) => string): string[] {
+		const texts = this.#longest.map(({ row }) => textOf(row));
+		const dates = [...this.#byMonth.values()].map(({ row }) => textOf(row));
+		return [...new Set([...texts, ...dates, ...this.#numbers(textOf)])];
+	}
+
+	/** Digits are all equally wide, so one number of every shape will do. */
+	#numbers(textOf: (row: R) => string): string[] {
+		const byShape = new Map<string, string>();
+		for (const { smallest, largest } of this.#byDigits.values()) {
+			for (const text of [textOf(smallest), textOf(largest)]) {
+				byShape.set(text.replace(/\d/g, '0'), text);
+			}
+		}
+		const longest = Math.max(0, ...[...byShape.keys()].map((shape) => shape.length));
+		return [...byShape.values()].filter((text) => text.length >= longest - PUNCTUATION);
 	}
 }
 

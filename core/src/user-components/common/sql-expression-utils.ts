@@ -8,6 +8,7 @@ import { generateSparklineId } from './build-sparklines';
 import formatTitle from '../formatTitle';
 import type { SqlDialect } from '../../sql-dialect';
 import { defaultDialect } from '../../sql-dialect';
+import { scanTopLevelClauses } from '../../sql-dialect/common';
 
 /**
  * Check if a column string already has an alias
@@ -796,9 +797,40 @@ export function isSortableType(type: string, dialect: SqlDialect): boolean {
 		.replace(/\b(Nullable|LowCardinality)\(/g, '')
 		.replace(/\(.*\)|[()]/g, '')
 		.trim();
-	// SQL Server's legacy TEXT type can't be sorted, unlike TEXT elsewhere
-	if (/^text$/i.test(name) && /^(sqlserver|fabric)$/.test(dialect.name)) return false;
-	return SORTABLE_TYPE.test(name);
+	return SORTABLE_TYPE.test(name) && !dialect.unsortableTypes?.has(name.toLowerCase());
+}
+
+/** Whether a query, or the one it only wraps, says what order its rows are in. */
+export function ordersItsRows(sql: string): boolean {
+	const wrapped =
+		/^\s*(?:select\s+\*\s+from\s*)?\((.*)\)(?:\s*(?:as\s+)?(?:\w+|"[^"]*"|`[^`]*`))?\s*$/is.exec(
+			sql
+		);
+	return wrapped ? ordersItsRows(wrapped[1]) : scanTopLevelClauses(sql).hasOrderBy;
+}
+
+/**
+ * An ORDER BY for a query around the one it was written for, which only sees the columns that one
+ * returns. Undefined if a term isn't one of them.
+ */
+export function orderByResultColumns(
+	order: string,
+	configColumns: ProcessedColumnExpression[],
+	dialect: SqlDialect
+): string | undefined {
+	// Every column of a plain table is in its result
+	if (configColumns.length === 0) return order;
+	let resolved = order;
+	for (const { name, expression, start, end } of parseOrderByColumns(order).reverse()) {
+		const column = /^\d+$/.test(name)
+			? configColumns[Number(name) - 1]
+			: configColumns.find(
+					({ alias, sqlWithoutAlias }) => alias === name || sqlWithoutAlias === expression
+				);
+		if (!column) return undefined;
+		resolved = resolved.slice(0, start) + dialect.quoteAlias(column.alias) + resolved.slice(end);
+	}
+	return resolved;
 }
 
 /** A column of the result, for deciding the order of tied rows. */
