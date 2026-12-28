@@ -31,7 +31,6 @@ export class RowOffsets {
 		return this.top(index + 1) - this.top(index);
 	}
 
-	/** The row at `y`, clamped to the first and last row. */
 	indexAt(y: number): number {
 		const last = Math.max(0, this.count - 1);
 		if (y <= 0) return 0;

@@ -33,7 +33,6 @@ export type FrozenRowPlan = {
 
 export type FrozenRow = {
 	edge: 'top' | 'bottom';
-	/** Distance from the edge of the visible rows. */
 	offset: number;
 	/** Stacking order: outer levels cover inner ones, and a group covers the one it replaces. */
 	order: number;

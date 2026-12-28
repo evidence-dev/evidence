@@ -15,7 +15,6 @@ import { cn } from '../../../shadcn/utils';
 
 export interface RowStyleConfig {
 	rowLines: boolean;
-	/** Whether this row is one of the shaded ones. */
 	rowShaded: boolean;
 	isCollapsibleActive: boolean;
 	isCollapsibleSubtotal: boolean;

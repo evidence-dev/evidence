@@ -1028,7 +1028,6 @@
 	const showNoResults = $derived(!hasData && !loading);
 
 	// ==================== INFINITE SCROLL ====================
-	/** Rows that can be scrolled to, loaded or not. */
 	const rowCount = $derived(loadsInChunks ? model.rowChunks.reach : visibleRows.length);
 	const grandTotalCount = $derived(
 		visibleRows.filter((row) => row.render_type === 'row_total').length
@@ -1048,7 +1047,6 @@
 		})
 	);
 
-	/** What is drawn of a table that scrolls inside its own area. */
 	type TableView = { rows: RowWindow; columns: ColumnWindow<TableCell> };
 
 	function createView(): TableView {

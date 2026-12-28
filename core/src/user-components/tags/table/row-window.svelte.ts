@@ -87,7 +87,6 @@ export class RowWindow {
 		})
 	);
 
-	/** Row indexes in document order, with a gap where rows are left out. */
 	readonly drawn: number[] = $derived.by(
 		keepUnlessChanged(() => {
 			const { start, end } = this.#range;
@@ -100,7 +99,6 @@ export class RowWindow {
 		})
 	);
 
-	/** Styles that hold drawn rows at an edge, by row index. */
 	readonly #sticky: Record<number, string> = $derived.by(
 		keepUnlessChanged(() => {
 			const styles: Record<number, string> = {};

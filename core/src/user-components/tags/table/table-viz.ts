@@ -404,6 +404,7 @@ export function createBarLayout(
 				? `right: calc(100% - ${zeroPercent}%); width: ${width}%; max-width: calc(${zeroPercent}% - 4px);`
 				: `left: calc(${zeroPercent}%); width: ${width}%; max-width: calc(100% - ${zeroPercent}% - 4px);`;
 		const color = isNegative ? bar_color_negative || bar_color : bar_color;
+		const background = color ? `background-color: ${color};` : '';
 		let themeColor = '';
 		if (!hasOwnColor && row.render_type === 'cell_data') {
 			themeColor = isNegative ? 'bg-(--theme-negative)/85' : 'bg-(--theme-table-bar)';
@@ -414,7 +415,7 @@ export function createBarLayout(
 			zeroLine,
 			bar: {
 				class: `absolute top-0.5 bottom-0.5 opacity-40 ${themeColor}`.trim(),
-				style: `${position} ${color ? `background-color: ${color};` : ''}`
+				style: `${position} ${background}`
 			}
 		};
 	};

@@ -13,7 +13,6 @@ type Column = { tableColumnIndex: number };
 
 /** Stands in for neighboring columns that aren't drawn, as one cell that spans them. */
 export type ColumnGap<C extends Column = Column> = {
-	/** How many columns it spans. */
 	gap: number;
 	/** The first of them, for the look of the cell. */
 	column: C;
@@ -40,14 +39,12 @@ export class ColumnWindow<C extends Column> {
 	#scrollLeft = $state(0);
 	#viewWidth = $state(0);
 	#extraWidth = $state(INITIAL_EXTRA_WIDTH);
-	/** Width of each header cell. */
 	#widths = $state.raw<number[]>([]);
 
 	constructor(source: ColumnWindowSource<C>) {
 		this.#source = source;
 	}
 
-	/** The first and last column in or near the view. */
 	readonly #range: { first: number; last: number } = $derived.by(
 		keepUnlessChanged(() => {
 			const all = { first: 0, last: Infinity };

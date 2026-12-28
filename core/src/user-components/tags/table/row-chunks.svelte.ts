@@ -7,7 +7,6 @@ const LOOK_AHEAD_ROWS = 100;
 const SETTLE_MS = 80;
 
 type RowChunksSource<Row> = {
-	/** The first chunk, which the table's own query fetches. */
 	firstRows: () => readonly Row[] | undefined;
 	/** How many rows there are in all, or undefined while that isn't known. */
 	count: () => number | undefined;
@@ -76,7 +75,6 @@ export class RowChunks<Row> {
 			});
 	});
 
-	/** Every loaded row in table order, with unloaded stretches left out. */
 	readonly rows: Row[] = $derived(this.#chunks.flatMap(({ rows }) => rows));
 
 	/** Loaded rows without a gap from the start: what can be exported without silently skipping any. */
@@ -103,7 +101,6 @@ export class RowChunks<Row> {
 		return Math.max(...current.map(({ start, rows }) => start + rows.length));
 	});
 
-	/** Rows in the table, loaded or not. Undefined while that isn't known. */
 	readonly total: number | undefined = $derived.by(() => {
 		const count = this.#source.count();
 		return this.#end ?? (count === undefined ? undefined : Math.max(count, this.#loadedUpTo));

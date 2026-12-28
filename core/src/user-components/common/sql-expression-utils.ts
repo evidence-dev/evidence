@@ -788,25 +788,43 @@ export function resolveOrderByGrains(
 	return resolved;
 }
 
-/** Types every warehouse can sort by. Others, such as JSON or arrays, are errors in some. */
-const SORTABLE_TYPE =
-	/^(u?(tiny|small|medium|big|huge)?int(eger)?\d*|byteint|long|short|byte|float\d*|double( precision)?|real|fixed|number|(big)?(numeric|decimal)\d*|bool(ean)?|bit|n?(var)?char|character( varying)?|bpchar|(fixed)?string|text|uuid|uniqueidentifier|enum\d*|date\d*|(small)?datetime\w*|time|timestamp[\w ]*)$/i;
+/** Types every warehouse can sort by, less their digits. JSON or arrays, say, are errors in some. */
+const SORTABLE_TYPES = new Set(
+	[
+		'int integer tinyint smallint mediumint bigint hugeint byteint long short byte',
+		'uint uinteger utinyint usmallint ubigint uhugeint',
+		'float double real fixed number numeric decimal bignumeric bigdecimal bool boolean bit',
+		'char nchar varchar nvarchar character bpchar string fixedstring text enum',
+		'uuid uniqueidentifier date datetime datetimeoffset smalldatetime time timestamp'
+	].flatMap((names) => names.split(' '))
+);
 
 export function isSortableType(type: string, dialect: SqlDialect): boolean {
 	const name = type
-		.replace(/\b(Nullable|LowCardinality)\(/g, '')
-		.replace(/\(.*\)|[()]/g, '')
-		.trim();
-	return SORTABLE_TYPE.test(name) && !dialect.unsortableTypes?.has(name.toLowerCase());
+		.toLowerCase()
+		.replace(/\b(nullable|lowcardinality)\(/g, '')
+		.split(/[ ()_\d]/)[0];
+	return (
+		(SORTABLE_TYPES.has(name) || name.startsWith('timestamp')) &&
+		!dialect.unsortableTypes?.has(name)
+	);
 }
 
 /** Whether a query, or the one it only wraps, says what order its rows are in. */
 export function ordersItsRows(sql: string): boolean {
-	const wrapped =
-		/^\s*(?:select\s+\*\s+from\s*)?\((.*)\)(?:\s*(?:as\s+)?(?:\w+|"[^"]*"|`[^`]*`))?\s*$/is.exec(
-			sql
-		);
-	return wrapped ? ordersItsRows(wrapped[1]) : scanTopLevelClauses(sql).hasOrderBy;
+	const start = sql.indexOf('(');
+	const end = sql.lastIndexOf(')');
+	const before = sql.slice(0, start).trim().toLowerCase().split(/\s+/).join(' ');
+	const alias = sql
+		.slice(end + 1)
+		.trim()
+		.replace(/^as\s+/i, '');
+	const isWrapper =
+		start >= 0 &&
+		end > start &&
+		(before === '' || before === 'select * from') &&
+		/^(\w*|"[^"]*"|`[^`]*`)$/.test(alias);
+	return isWrapper ? ordersItsRows(sql.slice(start + 1, end)) : scanTopLevelClauses(sql).hasOrderBy;
 }
 
 /**
@@ -833,7 +851,6 @@ export function orderByResultColumns(
 	return resolved;
 }
 
-/** A column of the result, for deciding the order of tied rows. */
 export type TieBreakColumn = {
 	/** What an ORDER BY may call it. */
 	names: string[];
@@ -844,8 +861,6 @@ export type TieBreakColumn = {
 /**
  * An ORDER BY without ties. Each page is its own query, and warehouses return tied rows in any
  * order they like, so pages shown together could repeat some rows and skip others.
- *
- * @param columns - Every column of the result, in order
  */
 export function orderWithoutTies(
 	order: string | undefined,
@@ -856,7 +871,7 @@ export function orderWithoutTies(
 	const ordered = new Set(
 		parseOrderByColumns(order ?? '')
 			.flatMap(({ name }) => (/^\d+$/.test(name) && columns[Number(name) - 1]?.names) || [name])
-			.map(normalize)
+			.map((name) => normalize(name))
 	);
 	const tieBreak = columns
 		.filter(({ names }) => !names.some((name) => ordered.has(normalize(name))))

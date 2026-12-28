@@ -1090,7 +1090,6 @@ export class Query<RowType extends AnyRowType = AnyRowType> {
 		return this.dataResource.current?.plainColumns;
 	}
 
-	/** Whether several pages show at once, so they have to fit together. */
 	private readonly showsPagesTogether: boolean = $derived.by(() =>
 		Boolean(typeof this.query === 'object' && this.query.stablePages)
 	);
@@ -1110,7 +1109,6 @@ export class Query<RowType extends AnyRowType = AnyRowType> {
 		).sql;
 	});
 
-	/** The order to fetch pages in. */
 	private readonly pageOrder: string | undefined = $derived.by(() =>
 		this.orderOfPages(this.plainColumns)
 	);
@@ -1194,7 +1192,6 @@ export class Query<RowType extends AnyRowType = AnyRowType> {
 		this.pageQuery((typeof this.query === 'object' && this.query.offset) || 0)
 	);
 
-	/** SQL for the page of rows that starts at `offset`. */
 	private pageQuery(offset: number): string | undefined {
 		if (!this.query || typeof this.query === 'string') return undefined;
 

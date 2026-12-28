@@ -28,7 +28,6 @@
 		frozenColumnOffsets?: number[];
 		/** Keep the whole header, every level of it, in view while the rows scroll under it. */
 		sticky?: boolean;
-		/** Rows have scrolled under the header. */
 		raised?: boolean;
 		/** Text of each column's widest cells, which holds the column at its final width. */
 		widestText?: Map<string, { text: string; class: string; before: string }[]>;
@@ -46,7 +45,6 @@
 
 	type PlacedCell = {
 		cell: HeaderCell;
-		/** Index of the first column the cell covers. */
 		column: number;
 		colspan: number;
 		isFrozen: boolean;

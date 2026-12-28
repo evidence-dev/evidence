@@ -4,10 +4,8 @@
 	import TablePaginationButton from './TablePaginationButton.svelte';
 
 	type Props = {
-		/** First and last row in view, counted from 1. */
 		first: number;
 		last: number;
-		/** Undefined while it isn't known. */
 		total: number | undefined;
 		/** Rows that can be scrolled to, when a table has more than a browser can. */
 		limit: number;
