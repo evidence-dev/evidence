@@ -15,7 +15,8 @@ import { cn } from '../../../shadcn/utils';
 
 export interface RowStyleConfig {
 	rowLines: boolean;
-	rowShading: boolean;
+	/** Whether this row is one of the shaded ones. */
+	rowShaded: boolean;
 	isCollapsibleActive: boolean;
 	isCollapsibleSubtotal: boolean;
 	isDataRow: boolean;
@@ -45,7 +46,7 @@ export function getRowClasses(config: RowStyleConfig): string {
 			: 'border-0',
 
 		// Row shading for data rows
-		config.rowShading && config.isDataRow ? 'even:bg-muted/50' : '',
+		config.rowShaded && config.isDataRow ? 'bg-muted/50' : '',
 
 		// Transition for hover effects
 		'transition-colors',

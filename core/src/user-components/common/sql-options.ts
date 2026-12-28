@@ -130,6 +130,8 @@ export interface SQLQueryConfig {
 	date_range?: DateRangeObject;
 	having?: string;
 	order?: string;
+	/** Several pages are shown together, so tied rows must not swap between their queries. */
+	stablePages?: boolean;
 	limit?: number;
 	offset?: number;
 	page_size?: number;

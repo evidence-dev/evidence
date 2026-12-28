@@ -1,4 +1,4 @@
-import type { AnyRowType, QueryResult } from './user-components/interfaces/query-service';
+import type { AnyRowType, Column, QueryResult } from './user-components/interfaces/query-service';
 import type { Connection } from './connection';
 import type { SQLQueryConfig } from './user-components/common/sql-options';
 import {
@@ -12,6 +12,11 @@ import {
 	resolveTableExpressionName,
 	waitsOnInputDefault
 } from './user-components/common/sql-options';
+import {
+	isSortableType,
+	orderWithoutTies,
+	resolveOrderByGrains
+} from './user-components/common/sql-expression-utils';
 import type { Filters } from './Filters.svelte';
 import { extract, resource, type MaybeGetter, type ResourceReturn } from 'runed';
 import { rawResource } from './rawResource.svelte';
@@ -517,6 +522,7 @@ export class Query<RowType extends AnyRowType = AnyRowType> {
 						nonPivotCheckQuery &&
 						(!hasCheckedRowLimit || nonPivotCheckQueryChanged || isRefresh)
 					) {
+						const source = this.plainSource;
 						const result = await this.deps.connection.query<RowType>(nonPivotCheckQuery, {
 							signal,
 							noCache: this.options.noCache || isRefresh
@@ -544,6 +550,7 @@ export class Query<RowType extends AnyRowType = AnyRowType> {
 							// Too many rows, need server-side pagination
 							// But we can use the first page from these cached rows!
 							rowLimitExceeded = true;
+							if (source) this.plainColumns = { source, columns: result.columns };
 
 							// Get the page size from the query config
 							const pageSize = typeof this.query === 'object' ? this.query.page_size || 10 : 10;
@@ -1019,6 +1026,60 @@ export class Query<RowType extends AnyRowType = AnyRowType> {
 		return checkSql;
 	});
 
+	/**
+	 * The columns of a plain table (`SELECT *`) that is too large to load whole, and the source they
+	 * came from: a source that was edited since may no longer have them.
+	 */
+	private plainColumns: { source: string; columns: Column[] } | undefined = $state.raw();
+
+	/** What a plain table reads, whatever its filters and order. */
+	private readonly plainSource: string | undefined = $derived.by(() => {
+		if (!this.query || typeof this.query === 'string') return undefined;
+		const { tableExpressionName, tableExpressionIsSql, columns, stablePages } = this.query;
+		if (!stablePages || columns.length > 0) return undefined;
+		return generateSQLQuery(
+			{ tableExpressionName, tableExpressionIsSql, columns: [] },
+			this.deps.filterContexts,
+			this.deps.inlineQueries,
+			this.anchorDate,
+			this.projectSettings.first_day_of_week,
+			this.deps.connection.dialect
+		).sql;
+	});
+
+	/** The order to fetch pages in. */
+	private readonly pageOrder: string | undefined = $derived.by(() => {
+		if (!this.query || typeof this.query === 'string') return undefined;
+		const { order, columns, stablePages } = this.query;
+		if (!stablePages) return order;
+		const { dialect } = this.deps.connection;
+
+		if (columns.length > 0) {
+			// Grouped rows are unique by what they are grouped by
+			return orderWithoutTies(
+				order && resolveOrderByGrains(order, columns, dialect),
+				columns.map(({ alias, sqlWithoutAlias, hasAgg }) => ({
+					names: [alias, sqlWithoutAlias],
+					sql: hasAgg ? undefined : dialect.quoteAlias(alias)
+				}))
+			);
+		}
+		// Without an order, a plain table keeps the one its source query gives it
+		if (!order || !this.plainColumns || this.plainColumns.source !== this.plainSource) return order;
+		const names = this.plainColumns.columns.map(({ name }) => name.toLowerCase());
+		return orderWithoutTies(
+			order,
+			this.plainColumns.columns.map(({ name, clickhouseType }, index) => {
+				const isAmbiguous = names.indexOf(names[index]) !== names.lastIndexOf(names[index]);
+				const settlesTies = !isAmbiguous && isSortableType(clickhouseType ?? '', dialect);
+				return {
+					names: [name],
+					sql: settlesTies ? dialect.quoteIdentifierIfNeeded(name) : undefined
+				};
+			})
+		);
+	});
+
 	// For non-pivot queries, fetch data with LIMIT 2001 to check if client-side pagination is possible
 	// Memoized via $derived for the same reason as `dataQuery` above.
 	readonly nonPivotCheckQuery: string | undefined = $derived.by(() => {
@@ -1034,6 +1095,7 @@ export class Query<RowType extends AnyRowType = AnyRowType> {
 		const { sql, error, pending } = generateSQLQuery(
 			{
 				...this.query,
+				order: this.pageOrder,
 				offset: undefined,
 				page_size: undefined,
 				limit: NON_PIVOT_ROW_LIMIT + 1
@@ -1056,14 +1118,20 @@ export class Query<RowType extends AnyRowType = AnyRowType> {
 	});
 
 	// Memoized via $derived for the same reason as `dataQuery` above.
-	readonly paginationForcedQuery: string | undefined = $derived.by(() => {
+	readonly paginationForcedQuery: string | undefined = $derived.by(() =>
+		this.pageQuery((typeof this.query === 'object' && this.query.offset) || 0)
+	);
+
+	/** SQL for the page of rows that starts at `offset`. */
+	private pageQuery(offset: number): string | undefined {
 		if (!this.query || typeof this.query === 'string') return undefined;
 
 		const { sql, pending } = generateSQLQuery(
 			{
 				...this.query,
 				page_size: this.query.page_size ?? 10,
-				offset: this.query.offset ?? 0,
+				offset,
+				order: this.pageOrder,
 				subtotals: false
 			},
 			this.deps.filterContexts,
@@ -1073,7 +1141,25 @@ export class Query<RowType extends AnyRowType = AnyRowType> {
 			this.deps.connection.dialect
 		);
 		return pending ? undefined : sql;
-	});
+	}
+
+	/**
+	 * Fetch the page of rows that starts at `offset` without replacing `result`, for a component
+	 * that shows several pages at once. Only meaningful while `paginationForced`.
+	 */
+	async fetchPage(
+		offset: number,
+		{ signal, noCache = false }: { signal: AbortSignal; noCache?: boolean }
+	): Promise<RowType[]> {
+		const sql = this.pageQuery(offset);
+		if (!sql) return [];
+		const result = await this.deps.connection.query<RowType>(sql, {
+			signal,
+			noCache: this.options.noCache || noCache
+		});
+		if (result.error) throw new Error(result.error);
+		return result.rows;
+	}
 
 	// Memoized via $derived for the same reason as `dataQuery` above.
 	readonly samplingCheckQuery: string | undefined = $derived.by(() => {

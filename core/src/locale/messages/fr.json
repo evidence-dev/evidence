@@ -31,6 +31,10 @@
 
 	"table.rows_range": "{{start}} à {{end}} sur {{total}} lignes",
 	"table.rows_range_unbounded": "{{start}} à {{end}}",
+	"table.rows_limited": "{{shown}} premières lignes affichées sur {{total}}",
+	"table.rows_failed": "Certaines lignes n'ont pas pu être chargées",
+	"table.retry": "Réessayer",
+	"table.back_to_top": "Retour en haut",
 	"table.no_rows": "Aucune ligne",
 	"table.page_of": "{{page}} sur {{total}}",
 	"table.first_page": "Première page",

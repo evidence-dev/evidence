@@ -362,4 +362,19 @@ describe('table sql', () => {
 			 WHERE ((CAST("region" AS Nullable(String)) ILIKE '%Alpha%' OR CAST("product" AS Nullable(String)) ILIKE '%Alpha%'))"
 		`);
 	});
+
+	it('asks for stable pages only when they are shown together', () => {
+		const props = {
+			data: 'csql.sales',
+			dimensions: [],
+			measures: [],
+			pivots: [],
+			childTags: [dimension({ value: 'region' })]
+		} as unknown as TableSqlProps;
+		const stablePages = (state: Partial<TableSqlState>) =>
+			tableSql.queries(props, fixture.env, { ...tableSql.initialState!(props), ...state })[0].config
+				?.stablePages;
+		expect(stablePages({ stablePages: true })).toBe(true);
+		expect(stablePages({})).toBe(false);
+	});
 });

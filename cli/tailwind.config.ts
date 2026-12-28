@@ -1,5 +1,12 @@
 // Typography plugin customizations require JavaScript config in Tailwind v4
 // Basic theme variables can be done in app.css, but prose styling needs this approach
+
+// The plugin drops the margin after headings and rules with `h2 + *`. Because `*` could be any
+// element, browsers restyle a whole table whenever one of its rows is added or removed. Naming the
+// elements that can follow a heading keeps the spacing and spares table rows.
+const AFTER_HEADING =
+	':is(h1, h2, h3, h4, h5, h6, p, ul, ol, dl, blockquote, pre, table, figure, picture, video, img, hr, div, details, section)';
+
 /** @type {import('tailwindcss').Config} */
 module.exports = {
 	theme: {
@@ -10,6 +17,11 @@ module.exports = {
 						'max-width': 'none',
 						'-webkit-font-smoothing': 'antialiased',
 						color: 'var(--color-foreground)',
+						'hr + *': null,
+						'h2 + *': null,
+						'h3 + *': null,
+						'h4 + *': null,
+						[`:is(hr, h2, h3, h4) + ${AFTER_HEADING}`]: { 'margin-top': '0' },
 						'p, ul, ol': {
 							'margin-block-end': '1.2em',
 							'margin-block-start': '0em'

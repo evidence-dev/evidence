@@ -209,16 +209,10 @@ export function computeRowMetadata(
 	numDims: number,
 	columns: string[]
 ): RowMetadata[] {
+	let lastSubtotalLevel = 1;
 	return visibleRows.map((row, rowIndex) => {
-		// Find parent subtotal level
-		let parentSubtotalLevel = 1;
-		for (let i = rowIndex - 1; i >= 0; i--) {
-			const prevRow = visibleRows[i];
-			if (prevRow.render_type === 'row_subtotal') {
-				parentSubtotalLevel = prevRow.subtotal_level ?? 1;
-				break;
-			}
-		}
+		const parentSubtotalLevel = lastSubtotalLevel;
+		if (row.render_type === 'row_subtotal') lastSubtotalLevel = row.subtotal_level ?? 1;
 
 		// Calculate first non-empty dimension column
 		let rowIndentLevel = 0;

@@ -31,6 +31,10 @@
 
 	"table.rows_range": "{{start}} - {{end}} of {{total}} rows",
 	"table.rows_range_unbounded": "{{start}} - {{end}}",
+	"table.rows_limited": "Showing the first {{shown}} of {{total}} rows",
+	"table.rows_failed": "Some rows couldn't be loaded",
+	"table.retry": "Try again",
+	"table.back_to_top": "Back to top",
 	"table.no_rows": "No rows found",
 	"table.page_of": "{{page}} of {{total}}",
 	"table.first_page": "First page",

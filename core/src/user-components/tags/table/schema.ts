@@ -195,6 +195,38 @@ const attributes = {
 		affectsQuery: false,
 		default: 10
 	},
+	infinite_scroll: {
+		type: Boolean,
+		required: false,
+		default: false,
+		description:
+			'Whether to scroll through all rows inside the table instead of splitting them into pages. The header and totals stay in view while scrolling. Tables that fit within max_height look the same as without it. Printing includes the rows in view.',
+		affectsQuery: false
+	},
+	max_height: {
+		type: Number,
+		required: false,
+		default: 480,
+		description:
+			'Height in pixels at which a table with infinite_scroll=true starts to scroll. Limited to 70% of the screen height, so the page around the table can always be scrolled too.',
+		affectsQuery: false
+	},
+	freeze_total_row: {
+		type: Boolean,
+		required: false,
+		default: true,
+		description:
+			'Whether the total row stays in view while scrolling, at the edge set by total_position. Only applies when infinite_scroll=true.',
+		affectsQuery: false
+	},
+	freeze_subtotal_rows: {
+		type: Boolean,
+		required: false,
+		default: true,
+		description:
+			'Whether the subtotal rows of the group being scrolled through stay in view: above its rows when subtotals are at the top or collapsible, below them otherwise. Only applies when infinite_scroll=true.',
+		affectsQuery: false
+	},
 	search: {
 		type: Boolean,
 		required: false,
@@ -353,6 +385,7 @@ export const schema = {
 			max: 10,
 			integersOnly: true
 		}),
+		validateNumberRange('max_height', { min: 100, integersOnly: true }),
 		filtersExist('filters'),
 		validateVariablesInComponent(),
 		// Cross-child metric-base check. TableModel picks its FROM from the FIRST
@@ -433,6 +466,17 @@ export const schema = {
 			}
 
 			return [];
+		},
+		(node) => {
+			if (node.attributes.infinite_scroll === true) return [];
+			return ['max_height', 'freeze_total_row', 'freeze_subtotal_rows']
+				.filter((name) => node.attributes[name] !== undefined)
+				.map((name) => ({
+					id: 'requires-infinite-scroll',
+					level: 'warning' as const,
+					message: `table: "${name}" has no effect unless "infinite_scroll=true".`,
+					location: node.location
+				}));
 		},
 		// Warn when subtotal_position is set with collapsible (it's forced to 'top')
 		(node) => {
@@ -833,6 +877,94 @@ export const schema = {
     fmt="usd1m"
   /%}
 {% /table %}			
+`
+		},
+		{
+			title: 'Infinite Scroll',
+			example: `
+{% table
+  data="demo.daily_orders"
+  infinite_scroll=true
+  search=true
+/%}
+`
+		},
+		{
+			title: 'Infinite Scroll: Frozen Total',
+			example: `
+{% table
+  data="demo.daily_orders"
+  infinite_scroll=true
+  max_height=400
+  total_position="top"
+  order="date"
+%}
+  {% dimension
+    value="date"
+    date_grain="day"
+  /%}
+  {% pivot
+    value="category"
+  /%}
+  {% measure
+    value="sum(total_sales)"
+    fmt="usd0k"
+  /%}
+{% /table %}
+`
+		},
+		{
+			title: 'Infinite Scroll: Frozen Subtotals',
+			example: `
+{% table
+  data="demo.daily_orders"
+  infinite_scroll=true
+  collapsible=true
+  collapsed=false
+  order="1, 2, 3"
+%}
+  {% dimension
+    value="date"
+    date_grain="month"
+    title="Month"
+  /%}
+  {% dimension
+    value="date"
+    date_grain="day"
+    title="Day"
+  /%}
+  {% dimension
+    value="category"
+  /%}
+  {% measure
+    value="sum(total_sales)"
+    fmt="usd0k"
+  /%}
+{% /table %}
+`
+		},
+		{
+			title: 'Infinite Scroll: Totals That Scroll With the Rows',
+			example: `
+{% table
+  data="demo.daily_orders"
+  infinite_scroll=true
+  freeze_total_row=false
+  freeze_subtotal_rows=false
+  order="1, 2"
+%}
+  {% dimension
+    value="date"
+    date_grain="month"
+  /%}
+  {% dimension
+    value="category"
+  /%}
+  {% measure
+    value="sum(total_sales)"
+    fmt="usd0k"
+  /%}
+{% /table %}
 `
 		}
 	]

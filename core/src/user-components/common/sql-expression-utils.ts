@@ -787,6 +787,51 @@ export function resolveOrderByGrains(
 	return resolved;
 }
 
+/** Types every warehouse can sort by. Others, such as JSON or arrays, are errors in some. */
+const SORTABLE_TYPE =
+	/^(u?(tiny|small|medium|big|huge)?int(eger)?\d*|byteint|long|short|byte|float\d*|double( precision)?|real|fixed|number|(big)?(numeric|decimal)\d*|bool(ean)?|bit|n?(var)?char|character( varying)?|bpchar|(fixed)?string|text|uuid|uniqueidentifier|enum\d*|date\d*|(small)?datetime\w*|time|timestamp[\w ]*)$/i;
+
+export function isSortableType(type: string, dialect: SqlDialect): boolean {
+	const name = type
+		.replace(/\b(Nullable|LowCardinality)\(/g, '')
+		.replace(/\(.*\)|[()]/g, '')
+		.trim();
+	// SQL Server's legacy TEXT type can't be sorted, unlike TEXT elsewhere
+	if (/^text$/i.test(name) && /^(sqlserver|fabric)$/.test(dialect.name)) return false;
+	return SORTABLE_TYPE.test(name);
+}
+
+/** A column of the result, for deciding the order of tied rows. */
+export type TieBreakColumn = {
+	/** What an ORDER BY may call it. */
+	names: string[];
+	/** How to order by it, or undefined when it can't settle ties. */
+	sql?: string;
+};
+
+/**
+ * An ORDER BY without ties. Each page is its own query, and warehouses return tied rows in any
+ * order they like, so pages shown together could repeat some rows and skip others.
+ *
+ * @param columns - Every column of the result, in order
+ */
+export function orderWithoutTies(
+	order: string | undefined,
+	columns: TieBreakColumn[]
+): string | undefined {
+	const normalize = (name: string) => name.replace(/["`]/g, '').toLowerCase();
+	// SQL Server rejects a column that is ordered by twice, however it is written
+	const ordered = new Set(
+		parseOrderByColumns(order ?? '')
+			.flatMap(({ name }) => (/^\d+$/.test(name) && columns[Number(name) - 1]?.names) || [name])
+			.map(normalize)
+	);
+	const tieBreak = columns
+		.filter(({ names }) => !names.some((name) => ordered.has(normalize(name))))
+		.map(({ sql }) => sql);
+	return [order, ...tieBreak].filter(Boolean).join(', ') || undefined;
+}
+
 /**
  * Checks if a column is already included in the SELECT clause
  * @param columnName - The column name to check

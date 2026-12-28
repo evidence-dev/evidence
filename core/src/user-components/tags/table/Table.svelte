@@ -12,12 +12,17 @@
 		sortPivotRows,
 		prepareDataForDisplay,
 		generateSimpleTable,
-		generateSelectedColumnTable
+		generateSelectedColumnTable,
+		type ColumnMetaItem
 	} from '../../common/pivot-utils';
 	import ComponentTitle from '../../common/ComponentTitle.svelte';
 	import PivotLimitWarning from '../../common/PivotLimitWarning.svelte';
 	import { getLocaleContext } from '../../../locale/locale.context.svelte';
 	import TablePagination from './TablePagination.svelte';
+	import TableScrollStatus from './TableScrollStatus.svelte';
+	import { RowWindow, GAP_ABOVE, GAP_BELOW } from './row-window.svelte';
+	import { planFrozenRows } from './table-frozen-rows';
+	import { findWidestValues } from './table-widest-values';
 
 	import { cn } from '../../../shadcn/utils';
 	import type { SparklineColumnProps } from '../../common/build-sparklines';
@@ -38,7 +43,8 @@
 		calculateColorStylesFromHex,
 		calculateVizRanges,
 		calculateFormatRanges,
-		buildColorVizScale
+		buildColorVizScale,
+		type ColorStylesResult
 	} from './table-viz';
 	import { getThemeContext } from '../../../theme/theme.context.svelte';
 	import { getLogoUrl } from '../../../shims/logo-url';
@@ -52,11 +58,11 @@
 		getIndentAmount,
 		computeRowMetadata
 	} from './table-collapsible';
-	import { getCellEmphasis, getRowClasses } from './table-styles';
+	import { getCellEmphasis, getRowClasses, type CellEmphasis } from './table-styles';
 	import {
 		getCellHref,
 		getColorVizBorders,
-		getColumnDisplayFormat,
+		getCellDisplayFormat,
 		getDynamicFormat,
 		hasColorViz as cellHasColorViz
 	} from './table-cell-display';
@@ -66,7 +72,7 @@
 		setComparisonTooltipContext
 	} from '../../common/comparison-tooltips/ComparisonTooltip.svelte';
 	import { createRenderTask, waitForFonts } from '../../../readiness';
-	import { tick, onDestroy } from 'svelte';
+	import { tick, untrack, onDestroy } from 'svelte';
 	import { getPrintModeContext } from '../../../print-mode.context';
 	import { TableModel } from './TableModel.svelte';
 	import { getModelContext } from '../../model-context.svelte';
@@ -104,6 +110,7 @@
 
 	const model = getModelContext({ expected: TableModel });
 	setCrossFilter?.(model.crossFilter);
+	model.printing = printing;
 	releaseOnUnmount(model.crossFilter);
 	const query = model.query;
 	const projectSettings = $derived(model.projectSettings);
@@ -151,6 +158,10 @@
 	const subtotal_position = $derived(collapsible ? 'top' : (props.subtotal_position ?? 'bottom'));
 	const total_position = $derived(props.total_position ?? 'bottom');
 	const children = $derived(props.children);
+	const infiniteScroll = $derived(model.infiniteScroll);
+	const max_height = $derived(props.max_height ?? 480);
+	/** Scrolling through more rows than are loaded at once: they arrive as they come into view. */
+	const loadsInChunks = $derived(infiniteScroll && model.serverSidePaginated);
 
 	// ==================== COLLAPSIBLE TABLE: State ====================
 	// Track which groups the user has TOGGLED from the default state
@@ -183,11 +194,11 @@
 	// Measure column widths from the first body row (which always has all columns)
 	function measureColumnWidths() {
 		if (!tableRef) return;
-		// Find the first body row (skip header rows)
-		const firstBodyRow = tableRef.querySelector('tbody tr');
-		if (!firstBodyRow) return;
-
-		const cells = firstBodyRow.querySelectorAll('td');
+		// The first drawn row of a scrolling table can be a stand-in for the rows above it
+		const cells = infiniteScroll
+			? tableRef.querySelectorAll('thead tr:last-child > th')
+			: tableRef.querySelector('tbody tr')?.querySelectorAll('td');
+		if (!cells) return;
 		const widths: number[] = [];
 		cells.forEach((cell) => {
 			widths.push(cell.getBoundingClientRect().width);
@@ -200,17 +211,29 @@
 
 	// Update column widths when table data changes
 	$effect(() => {
+		void displayPivotData.columns;
 		if (tableRef && freeze_columns > 0 && hasData) {
-			// Initial measurement after DOM updates
-			tick().then(measureColumnWidths);
-
 			// Set up ResizeObserver for dynamic width changes
 			const resizeObserver = new ResizeObserver(() => {
 				measureColumnWidths();
 			});
 			resizeObserver.observe(tableRef);
 
-			return () => resizeObserver.disconnect();
+			// Initial measurement after DOM updates
+			const table = tableRef;
+			let active = true;
+			tick().then(() => {
+				if (!active) return;
+				measureColumnWidths();
+				// A column can change width while the table keeps its own, such as when its logos load
+				const headers = table.querySelectorAll('thead tr:last-child > th');
+				for (const header of [...headers].slice(0, freeze_columns)) resizeObserver.observe(header);
+			});
+
+			return () => {
+				active = false;
+				resizeObserver.disconnect();
+			};
 		}
 	});
 
@@ -250,7 +273,9 @@
 	});
 
 	type TableRow = DataPoint & { __hideCell?: Record<string, boolean> };
-	const rows = $derived((query.result?.rows ?? []) as TableRow[]);
+	const rows = $derived(
+		(loadsInChunks ? model.rowChunks.rows : (query.result?.rows ?? [])) as TableRow[]
+	);
 	const columns = $derived(query.result?.columns ?? []);
 	// Read columnLimitExceeded as derived to stay in sync with rows during reactive cascades
 	const columnLimitExceeded = $derived(query.columnLimitExceeded);
@@ -363,39 +388,45 @@
 	);
 
 	function buildExcelSheet(font: ExcelFont): ExcelSheet {
-		return buildTableExcelSheet(sortedPivotData, {
-			font,
-			title,
-			subtitle,
-			rawRows: rows,
-			palette: resolveExcelPalette(themeContext.themes.light, { cardMode: pageSettings().cards }),
-			rowShading: row_shading,
-			rowLines: row_lines,
-			wrap,
-			wrapTitles: wrap_titles,
-			formatTitles: format_titles,
-			freezeColumns: freeze_columns,
-			grouping: isCollapsibleActive
-				? { kind: 'collapsible', collapsedGroups: effectiveCollapsedGroups }
-				: mergesRepeatedValues
-					? { kind: 'merged', repeatValues: Boolean(repeat_values) }
-					: undefined,
-			hiddenColumns: link && shouldHideLinkColumn ? new Set([link]) : undefined,
-			downIsGood: pageSettings().down_is_good,
-			firstDayOfWeek: projectSettings.first_day_of_week,
-			translate: localeContext.t,
-			formatValue: localeContext.formatValue,
-			resolveLink: (href) => {
-				const url = transformInternalLink(href, rendererContext.context, page.params, {
-					hrefIncludesProjectSlug: false
-				});
-				try {
-					return new URL(url, window.location.href).href;
-				} catch {
-					return undefined;
+		// Rows loaded further down leave a gap that the sheet would hide, so export up to the first gap.
+		const loaded = <T,>(all: T[]) =>
+			loadsInChunks ? all.slice(0, model.rowChunks.unbrokenCount) : all;
+		return buildTableExcelSheet(
+			{ ...sortedPivotData, rows: loaded(sortedPivotData.rows) },
+			{
+				font,
+				title,
+				subtitle,
+				rawRows: loaded(rows),
+				palette: resolveExcelPalette(themeContext.themes.light, { cardMode: pageSettings().cards }),
+				rowShading: row_shading,
+				rowLines: row_lines,
+				wrap,
+				wrapTitles: wrap_titles,
+				formatTitles: format_titles,
+				freezeColumns: freeze_columns,
+				grouping: isCollapsibleActive
+					? { kind: 'collapsible', collapsedGroups: effectiveCollapsedGroups }
+					: mergesRepeatedValues
+						? { kind: 'merged', repeatValues: Boolean(repeat_values) }
+						: undefined,
+				hiddenColumns: link && shouldHideLinkColumn ? new Set([link]) : undefined,
+				downIsGood: pageSettings().down_is_good,
+				firstDayOfWeek: projectSettings.first_day_of_week,
+				translate: localeContext.t,
+				formatValue: localeContext.formatValue,
+				resolveLink: (href) => {
+					const url = transformInternalLink(href, rendererContext.context, page.params, {
+						hrefIncludesProjectSlug: false
+					});
+					try {
+						return new URL(url, window.location.href).href;
+					} catch {
+						return undefined;
+					}
 				}
 			}
-		});
+		);
 	}
 
 	const customTableExportHandler = $derived.by(() => {
@@ -471,7 +502,8 @@
 		try {
 			const result = sortPivotRows(
 				pivotData,
-				sortColumn,
+				// The server sorts a table it pages: sorting the loaded rows again would shuffle them
+				model.serverSidePaginated ? undefined : sortColumn,
 				sortDirection,
 				model.needsSubtotals,
 				subtotal_position,
@@ -537,13 +569,15 @@
 		const rawRowCount = query.count ?? 0;
 
 		// Determine if client-side pagination is needed
-		// Skip pagination when collapsible is enabled - collapse/expand manages visibility instead
+		// Skip pagination when collapsible is enabled - collapse/expand manages visibility instead -
+		// and when the table scrolls through all of its rows
 		const userWantsPagination = page_size !== undefined;
 		const needsClientPagination =
 			(userWantsPagination || rawRowCount > 200) &&
 			!model.serverSidePaginated &&
 			!query.paginationForced &&
-			!collapsible;
+			!collapsible &&
+			!infiniteScroll;
 
 		// Apply client-side pagination if required and calculate rowspans for merging cells
 		const displayResult = prepareDataForDisplay(data, {
@@ -641,34 +675,41 @@
 	});
 	onDestroy(() => markRenderComplete());
 
-	// Determines whether a table cell should be rendered or skipped for rowspan merging
-	// Example: "Apple" appears in multiple rows but renders once with rowspan=2, skipping duplicates
-	const shouldRenderCell = $derived.by(() => (rowIndex: number, colIndex: number) => {
-		// Simple tables: always render all cells
-		if (model.serverSidePaginated || !model.needsSubtotals || model.measures.length === 0)
-			return true;
-		// When collapsible is enabled, disable cell merging for simpler interaction
-		if (collapsible) return true;
-		// Measure columns: always render (never merge)
-		// Use effective dimension count from pivotData config (accounts for converted pivots)
-		const effectiveDimensionCount = pivotData.config.dimensions?.length ?? model.dimensions.length;
-		if (colIndex >= effectiveDimensionCount) return true;
-
-		// Check repeat settings:
-		// 1. Check dimension-level repeat_values (highest priority)
-		// 2. Fall back to table-level repeat_values
-		const dimensionKey = displayPivotData.columns[colIndex];
-		const dimensionMeta = displayPivotData.columnMeta.find((c) => c.key === dimensionKey);
-		const dimensionRepeatValues = dimensionMeta?.repeat_values;
-
-		// If dimension has explicit repeat_values setting, use it; otherwise use table-level setting
-		const shouldRepeat =
-			dimensionRepeatValues !== undefined ? dimensionRepeatValues : repeat_values;
-		if (shouldRepeat) return true;
-
-		// Dimension columns: check __skipCell array for rowspan logic
-		return !displayPivotData.rows[rowIndex].__skipCell?.[colIndex];
+	/** Dimension columns whose repeated values merge into one tall cell. */
+	const mergedColumns = $derived.by(() => {
+		if (!mergesRepeatedValues) return new Set<number>();
+		// Pivots converted to dimensions count as dimensions here
+		const dimensionCount = pivotData.config.dimensions?.length ?? model.dimensions.length;
+		return new Set(
+			tableCells
+				.filter(
+					({ tableColumnIndex, cellColumnMeta }) =>
+						tableColumnIndex < dimensionCount && !(cellColumnMeta?.repeat_values ?? repeat_values)
+				)
+				.map(({ tableColumnIndex }) => tableColumnIndex)
+		);
 	});
+
+	/**
+	 * How many rows a cell covers, or 0 when a cell above covers it.
+	 * Example: "Apple" in three consecutive rows gives 3, 0, 0.
+	 */
+	function cellRowspan(rowIndex: number, columnIndex: number, rowWindow?: RowWindow): number {
+		if (!mergedColumns.has(columnIndex)) return 1;
+		const spanAt = (index: number) =>
+			visibleRows[index].__skipCell?.[columnIndex]
+				? 0
+				: (visibleRows[index].__rowspans?.[columnIndex] ?? 1);
+		if (!rowWindow) return spanAt(rowIndex);
+
+		// Only part of a merged cell may be drawn: the first drawn row takes over from the rows above
+		const { start, end } = rowWindow.range;
+		if (rowIndex < start || rowIndex >= end) return 1;
+		let owner = rowIndex;
+		if (rowIndex === start) while (spanAt(owner) === 0) owner--;
+		const span = spanAt(owner);
+		return span === 0 ? 0 : Math.min(owner + span, end) - rowIndex;
+	}
 
 	// Check if collapsible mode is active (requires subtotals and dimensions)
 	const isCollapsibleActive = $derived(
@@ -693,6 +734,7 @@
 	}
 
 	// Filter rows based on collapse state
+	type TableRowData = (typeof displayPivotData.rows)[number];
 	const visibleRows = $derived.by(() => {
 		if (!isCollapsibleActive) return displayPivotData.rows;
 		return displayPivotData.rows.filter((row) =>
@@ -705,12 +747,329 @@
 	const rowMetadataMap = $derived.by(() => {
 		if (!isCollapsibleActive) return null;
 		const numDims = pivotData.config.dimensions?.length ?? 0;
-		return computeRowMetadata(visibleRows as CollapsibleRow[], numDims, displayPivotData.columns);
+		const metadata = computeRowMetadata(
+			visibleRows as CollapsibleRow[],
+			numDims,
+			displayPivotData.columns
+		);
+		return new Map(visibleRows.map((row, i) => [row, metadata[i]]));
 	});
+
+	/** What cells of a column have in common, worked out once instead of for every cell. */
+	const tableCells = $derived.by(() => {
+		const metaByKey = new Map(displayPivotData.columnMeta.map((meta) => [meta.key, meta]));
+		return displayPivotData.columns.map((col, tableColumnIndex) => {
+			const cellColumnMeta = metaByKey.get(col);
+			const align = cellColumnMeta?.align ?? 'left';
+			const textAlign =
+				align === 'right' ? 'text-right' : align === 'center' ? 'text-center' : 'text-left';
+			const isFrozen = tableColumnIndex < freeze_columns;
+			const isHidden = col === link && shouldHideLinkColumn;
+			const hasSparkline = model.allUnifiedColumns.some(
+				(column) => column.viz === 'sparkline' && col.includes(column.alias)
+			);
+			const ownClasses = cn(
+				// Text wrapping behavior
+				(cellColumnMeta?.wrap ?? wrap) ? '' : 'whitespace-nowrap',
+				// Vertical padding (reduced for sparkline columns)
+				hasSparkline ? 'pb-0.5' : 'py-1',
+				// Horizontal padding (varies by column position)
+				tableColumnIndex === 0 ? 'pr-3 pl-1' : 'pl-1.5 pr-3',
+				textAlign,
+				isHidden && 'hidden'
+			);
+			const textClasses = (raised: boolean) =>
+				cn(
+					'relative inline align-middle',
+					// Only apply z-10 when there are background visualizations that need to be layered beneath the text
+					raised && 'z-10',
+					textAlign,
+					cellColumnMeta?.viz === 'bar' && cellColumnMeta.bar_options?.hide_labels && 'opacity-0',
+					// Cursor for comparison tooltips
+					cellColumnMeta?.comparison?.compare_vs ? 'cursor-help' : ''
+				);
+
+			// A column has a handful of looks (plain, shaded, total, ...), shared by thousands of cells
+			const classesByLook = new Map<string, string>();
+			const classFor = (emphasis: CellEmphasis | null, ...look: string[]): string => {
+				const key = [emphasis, ...look].join('|');
+				let classes = classesByLook.get(key);
+				if (classes === undefined) {
+					const [lines, frozenBackground, merged] = look;
+					classes = cn(
+						'relative align-middle',
+						lines,
+						// Frozen cells need solid backgrounds to prevent content showing through
+						isFrozen && 'sticky',
+						frozenBackground,
+						// Row type styling (totals, subtotals, etc.) — theme-driven via
+						// --theme-table-* vars (defaults match the old solid colors).
+						emphasis === 'total' &&
+							'border-t border-foreground/40 dark:border-foreground/40 bg-(--theme-table-total-bg) font-semibold',
+						emphasis === 'subtotal' &&
+							'border-t border-foreground/40 dark:border-foreground/40 bg-(--theme-table-subtotal-bg) font-semibold',
+						emphasis === 'pivot' && 'bg-(--theme-table-pivot-bg) font-semibold',
+						emphasis === 'pivot' &&
+							cellColumnMeta?.render_type === 'column_subtotal' &&
+							'dark:border-r-(--theme-table-row-border)',
+						merged,
+						ownClasses
+					);
+					classesByLook.set(key, classes);
+				}
+				return classes;
+			};
+
+			return {
+				col,
+				tableColumnIndex,
+				cellColumnMeta,
+				isFrozen,
+				isHidden,
+				hasSparkline,
+				classFor,
+				textClass: textClasses(cellColumnMeta?.viz === 'bar'),
+				textClassOverColor: textClasses(true),
+				/** Shows its formatted value and nothing else. */
+				isPlainText:
+					!hasSparkline &&
+					cellColumnMeta?.viz !== 'delta' &&
+					!cellColumnMeta?.html &&
+					!cellColumnMeta?.image &&
+					!cellColumnMeta?.logo
+			};
+		});
+	});
+	const shownCells = $derived(tableCells.filter(({ isHidden }) => !isHidden));
+	type TableCell = (typeof tableCells)[number];
+
+	function cellClass(
+		row: TableRowData,
+		cell: TableCell,
+		look: { lines: string; shaded: boolean; merged: boolean; inScroller: boolean }
+	): string {
+		const isTotalOrSubtotal = row.render_type === 'row_total' || row.render_type === 'row_subtotal';
+		const emphasis = getCellEmphasis(
+			row.render_type,
+			row.subtotal_level ?? 1,
+			cell.tableColumnIndex,
+			cell.cellColumnMeta?.render_type
+		);
+		const frozenBackground =
+			!cell.isFrozen || isTotalOrSubtotal
+				? ''
+				: look.shaded && !look.merged
+					? 'bg-muted'
+					: 'bg-background';
+		// Merged cells cover the shading of the rows they span. In a scroller one can be taller than
+		// the view, so its label starts at the top, where it can stay below the header.
+		const merged = !look.merged
+			? ''
+			: cn(!cell.isFrozen && 'bg-background', look.inScroller && 'align-top');
+		return cell.classFor(emphasis, look.lines, frozenBackground, merged);
+	}
+
+	function cellStyle(
+		row: TableRowData,
+		rowIndex: number,
+		cell: TableCell,
+		rowColorStyles: ColorStylesResult | null,
+		merged: boolean,
+		inScroller: boolean
+	): string {
+		const { col, tableColumnIndex, cellColumnMeta } = cell;
+		let style = '';
+		if (cell.isFrozen) {
+			const zIndex = (merged ? 12 : 10) + (freeze_columns - tableColumnIndex);
+			style = `left: ${frozenColumnOffsets[tableColumnIndex] ?? 0}px; z-index: ${zIndex};`;
+			if (tableColumnIndex === freeze_columns - 1) {
+				style += ' box-shadow: 2px 0 4px -2px rgba(0, 0, 0, 0.15);';
+			}
+		} else if (freeze_columns > 0) {
+			style = 'z-index: 1;';
+		}
+
+		const colors = cellHasColorViz(cellColumnMeta, row, row[col])
+			? calculateColorStyles(
+					cellColumnMeta,
+					col,
+					row,
+					vizRanges.get(col) || { min: 0, max: 0 },
+					defaultColorScale,
+					vizColorScales.get(col)
+				) || rowColorStyles
+			: rowColorStyles;
+		if (colors) {
+			const nextRowType = rowAt(rowIndex + 1)?.render_type;
+			const emphasis = getCellEmphasis(
+				row.render_type,
+				row.subtotal_level ?? 1,
+				tableColumnIndex,
+				cellColumnMeta?.render_type
+			);
+			const borders = getColorVizBorders(colors, {
+				nextRowIsTotal: nextRowType === 'row_total' || nextRowType === 'row_subtotal',
+				emphasis,
+				collapsible: Boolean(collapsible)
+			});
+			style += `background-color: ${colors.backgroundColor}; color: ${colors.color};`;
+			if (inScroller) {
+				const top = borders.top ?? (emphasis ? undefined : colors.borderBottomColor);
+				if (top) style += ` border-top-color: ${top};`;
+			} else {
+				if (borders.bottom) style += ` border-bottom: 1px solid ${borders.bottom};`;
+				if (borders.top) style += ` border-top: 1px solid ${borders.top};`;
+			}
+		} else if (cellColumnMeta?.red_negatives && Number(row[col]) < 0) {
+			style += 'color: var(--theme-negative, rgb(220 38 38));';
+		}
+		return style;
+	}
+
+	/** Dimension values that a cell leaves out because a group's own row or merged cell shows them. */
+	function isBlankCell(
+		row: TableRowData,
+		{ col, tableColumnIndex }: TableCell,
+		heldAway: boolean | undefined
+	): boolean {
+		const dimensionCount = pivotData.config.dimensions?.length ?? 0;
+		if (tableColumnIndex >= dimensionCount) return false;
+		// The merged cell of the group a frozen subtotal belongs to already shows the value
+		if (heldAway && row.__skipCell?.[tableColumnIndex] && mergedColumns.has(tableColumnIndex)) {
+			return true;
+		}
+		if (
+			isCollapsibleActive &&
+			isEmptyDimCell(
+				row as CollapsibleRow,
+				tableColumnIndex,
+				dimensionCount,
+				rowMetadataMap?.get(row)?.parentSubtotalLevel ?? 1,
+				displayPivotData.columns
+			)
+		) {
+			return true;
+		}
+		// Leave grouped-out dimension values blank
+		return row[col] === null && row.__dimKey?.split('|~|')[tableColumnIndex] === '[[GROUPED]]';
+	}
+
+	function cellHref(row: TableRowData, { cellColumnMeta }: TableCell): string | null {
+		if (!cellColumnMeta?.link || row.render_type !== 'cell_data') return null;
+		const href = getCellHref(cellColumnMeta, row);
+		if (!href) return null;
+		return transformInternalLink(String(href), rendererContext.context, page.params, {
+			hrefIncludesProjectSlug: false
+		});
+	}
+
+	function followCellLink(event: MouseEvent, href: string) {
+		const merged = mergeCurrentSearchParams(href);
+		if (merged !== href && event.currentTarget instanceof HTMLAnchorElement) {
+			event.currentTarget.href = merged;
+		}
+	}
+
+	/** Lets expanding or collapsing a group add or remove its rows without redrawing the others. */
+	function rowKey(index: number): string | number {
+		if (!isCollapsibleActive || index < 0) return index;
+		const row = visibleRows[index] as CollapsibleRow;
+		return `${row.render_type}:${row.subtotal_level ?? ''}:${row.__dimKey}`;
+	}
 
 	// Add ready state derived from loading and data
 	const hasData = $derived(rows.length > 0);
 	const showNoResults = $derived(!hasData && !loading);
+
+	// ==================== INFINITE SCROLL ====================
+	/** Rows that can be scrolled to, loaded or not. */
+	const rowCount = $derived(
+		loadsInChunks ? Math.max(query.count ?? 0, rows.length) : visibleRows.length
+	);
+	const grandTotalCount = $derived(
+		visibleRows.filter((row) => row.render_type === 'row_total').length
+	);
+
+	function rowAt(index: number) {
+		if (!loadsInChunks) return visibleRows[index];
+		const position = model.rowChunks.positionOf(index);
+		return position === undefined ? undefined : visibleRows[position];
+	}
+
+	const frozenPlan = $derived(
+		planFrozenRows(visibleRows, {
+			totals: props.freeze_total_row ?? true,
+			subtotals: props.freeze_subtotal_rows ?? true,
+			subtotalEdge: subtotal_position
+		})
+	);
+
+	// The page and the fullscreen view each scroll on their own
+	const windowSource = { count: () => rowCount, keyAt: rowKey, plan: () => frozenPlan };
+	const inlineWindow = new RowWindow(windowSource);
+	const fullscreenWindow = new RowWindow(windowSource);
+
+	function setPrinting(value: boolean) {
+		if (!infiniteScroll) return;
+		inlineWindow.setPrinting(value);
+		fullscreenWindow.setPrinting(value);
+	}
+
+	// New filters, search or order bring different rows: start at the top again
+	$effect(() => {
+		void [query.sql, sortColumn, sortDirection];
+		untrack(() => {
+			inlineWindow.reset();
+			fullscreenWindow.reset();
+		});
+	});
+
+	$effect(() => {
+		if (!loadsInChunks) return;
+		const { start, end } = (showFullscreenModal ? fullscreenWindow : inlineWindow).range;
+		model.rowChunks.want(start, end - 1, rowCount);
+	});
+
+	// Keep the previous rows up while new ones load, unless they belong to different columns
+	const keepsRowsWhileLoading = $derived(
+		infiniteScroll &&
+			hasData &&
+			[...model.dimensions, ...model.pivots, ...model.measures].every((column) =>
+				columnTypes.has(column)
+			)
+	);
+
+	const widestText = $derived.by(() => {
+		if (!infiniteScroll) return undefined;
+		const widest = findWidestValues(visibleRows, displayPivotData.columns);
+		const lastDimension = (pivotData.config.dimensions?.length ?? 0) - 1;
+		return new Map(
+			tableCells.map(({ col, tableColumnIndex, cellColumnMeta, hasSparkline }) => [
+				col,
+				hasSparkline || cellColumnMeta?.html
+					? []
+					: (widest.get(col) ?? []).map(({ row, bold }) => ({
+							text: formatCell(row, col, cellColumnMeta),
+							class: cn(
+								bold ? 'font-semibold' : 'font-normal',
+								(cellColumnMeta?.wrap ?? wrap) ? '' : 'whitespace-nowrap'
+							),
+							before: [
+								isCollapsibleActive && tableColumnIndex < lastDimension && '2rem',
+								!bold && getMediaWidth(cellColumnMeta)
+							]
+								.filter(Boolean)
+								.join(' + ')
+						}))
+			])
+		);
+	});
+
+	function handleGroupClick(groupKey: string, rowIndex: number, rowWindow?: RowWindow) {
+		const scrollToGroup = rowWindow?.restingPlace(rowIndex);
+		toggleGroupCollapse(groupKey);
+		if (scrollToGroup) tick().then(scrollToGroup);
+	}
 
 	// Check if we're using client-side pagination
 	const clientSidePaginated = $derived('__clientPaginationCount' in displayPivotData);
@@ -722,6 +1081,7 @@
 
 	const showPagination = $derived(
 		hasData &&
+			!infiniteScroll &&
 			(model.serverSidePaginated || clientSidePaginated) &&
 			(typeof effectiveCount === 'undefined' || effectiveCount > page_size)
 	);
@@ -766,6 +1126,55 @@
 			sortedRows: sortedPivotData.rows
 		});
 	});
+
+	const LOGO_HEIGHTS: Record<string, string> = {
+		sm: '1em',
+		base: '1.25em',
+		lg: '1.75em',
+		xl: '2.5em'
+	};
+
+	function getLogoHeight(columnMeta: ColumnMetaItem | undefined): string {
+		return LOGO_HEIGHTS[columnMeta?.logo_options?.size ?? 'base'] ?? LOGO_HEIGHTS.base;
+	}
+
+	/** Room taken by the logo or image in front of a column's text, margin included. */
+	function getMediaWidth(columnMeta: ColumnMetaItem | undefined): string | undefined {
+		// Logos are square
+		if (columnMeta?.logo && getLogoUrl('evidence.dev', 'light')) {
+			return `${getLogoHeight(columnMeta)} + 0.25rem`;
+		}
+		const imageWidth = columnMeta?.image ? columnMeta.image_options?.width : undefined;
+		return imageWidth ? `${imageWidth}px + 0.25rem` : undefined;
+	}
+
+	function displayableValue(value: unknown): string | number | Date | undefined {
+		return typeof value === 'string' ||
+			typeof value === 'number' ||
+			value instanceof Date ||
+			value === undefined
+			? value
+			: String(value);
+	}
+
+	function formatCell(
+		row: TableRowData,
+		col: string,
+		columnMeta: (typeof displayPivotData.columnMeta)[number] | undefined
+	): string {
+		if (columnMeta?.link_label) return columnMeta.link_label;
+		const raw = row[col];
+		return (
+			formatValue(
+				displayableValue(raw),
+				getCellDisplayFormat(columnMeta, row),
+				raw === undefined ? '-' : typeof raw === 'object' ? JSON.stringify(raw) : String(raw),
+				formatRanges.get(col),
+				columnMeta?.type,
+				projectSettings.first_day_of_week
+			) || ''
+		);
+	}
 
 	// Handle row clicks when link is enabled
 	function handleRowClick(row: Record<string, unknown>) {
@@ -843,538 +1252,415 @@
 	}
 </script>
 
-{#snippet tableContent()}
-	<!-- Table scroll container -->
-	<div
-		class={cn(
-			'relative mb-1 w-full flex-1',
-			printing ? 'overflow-visible' : 'h-full min-h-0 overflow-auto'
-		)}
-	>
-		<table
+{#snippet tableContent(rowWindow?: RowWindow, inFullscreen = false)}
+	{#if rowWindow}
+		<div class={cn('relative mb-1 flex w-full flex-col', inFullscreen && 'min-h-0 flex-1')}>
+			<!-- A scrolling area must be focusable to be scrolled by keyboard -->
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+			<div
+				class="row-scroller focus-visible:outline-ring isolate min-h-0 w-full overflow-auto focus-visible:outline-2"
+				style:max-height={inFullscreen ? undefined : `min(${max_height}px, 70dvh)`}
+				style:scroll-padding={rowWindow.scrollPadding}
+				tabindex={rowWindow.scrollable ? 0 : undefined}
+				role={rowWindow.scrollable ? 'region' : undefined}
+				aria-label={rowWindow.scrollable
+					? (title ?? localeContext.t('table.dialog_title'))
+					: undefined}
+				{@attach rowWindow.attach}
+			>
+				{@render tableElement(rowWindow)}
+			</div>
+			{@render loadingSpinner()}
+		</div>
+	{:else}
+		<!-- Table scroll container -->
+		<div
 			class={cn(
-				'm-0 w-full rounded-md text-xs tabular-nums transition-opacity',
-				hasData && query.loading && 'opacity-50'
+				'relative mb-1 w-full flex-1',
+				printing ? 'overflow-visible' : 'h-full min-h-0 overflow-auto'
 			)}
 		>
-			{#if !loading && !showNoResults}
-				<TableHeader
-					headerLevels={displayPivotData.headerLevels}
-					columnMeta={displayPivotData.columnMeta}
-					columns={displayPivotData.columns}
-					config={displayPivotData.config}
-					{measures_first}
-					{wrap_titles}
-					{format_titles}
-					{link}
-					{shouldHideLinkColumn}
-					{currentSort}
-					onHeaderClick={handleHeaderClick}
-					{freeze_columns}
-					{frozenColumnOffsets}
-				/>
-				<tbody>
-					{#each visibleRows as row, rowIndex}
-						{@const isDataRow = row.render_type === 'cell_data' || row.render_type === undefined}
-						{@const hasRowLink = link && row && row[link]}
-						{@const filteredColumnCount = displayPivotData.columns.filter((c, idx) =>
-							shouldRenderCell(rowIndex, idx)
-						).length}
-						<!-- ====== COLLAPSIBLE: Row-level metadata ====== -->
-						{@const subtotalGroupKey = isCollapsibleActive
-							? getSubtotalGroupKey(row as CollapsibleRow)
-							: null}
-						{@const isCollapsibleSubtotal = isCollapsibleActive && subtotalGroupKey !== null}
-						{@const isGroupCollapsed =
-							isCollapsibleSubtotal && effectiveCollapsedGroups.has(subtotalGroupKey)}
-						{@const collapsibleRow = row as CollapsibleRow}
-						{@const numDimensions = pivotData.config.dimensions?.length ?? 0}
-						<!-- Use pre-computed metadata (O(1) lookup) instead of O(n) calculation per row -->
-						{@const rowMeta = rowMetadataMap?.[rowIndex]}
-						{@const parentSubtotalLevel = rowMeta?.parentSubtotalLevel ?? 1}
-						{@const _rowIndentLevel = rowMeta?.rowIndentLevel ?? 0}
-						{@const _isLastRowBeforeTotal = rowMeta?.isLastRowBeforeTotal ?? false}
-						{@const checkEmptyDimCell = (colIdx: number) => {
-							if (!isCollapsibleActive) return false;
-							return isEmptyDimCell(
-								collapsibleRow,
-								colIdx,
-								numDimensions,
-								parentSubtotalLevel,
-								displayPivotData.columns
-							);
-						}}
-						<!-- Row conditional colors -->
-						{@const rowColorValue =
-							isDataRow && row['__row_conditional_colors']
-								? String(row['__row_conditional_colors'])
-								: null}
-						{@const rowColorStyles = rowColorValue
-							? calculateColorStylesFromHex(rowColorValue)
-							: null}
-						<!-- Cross-filter: selectable data rows highlight their own selection and dim the rest -->
-						{@const rowHighlightable = rowsHighlightable && isDataRow}
-						{@const rowSelectable = rowsSelectable && isDataRow}
-						{@const rowSelected = rowHighlightable && isRowSelected(row)}
-						{@const rowDimmed = rowHighlightable && crossFilter.hasPeerSelection && !rowSelected}
-						<tr
-							class={cn(
-								isCollapsibleActive
-									? getRowClasses({
-											rowLines: row_lines,
-											rowShading: row_shading && !rowColorStyles,
-											isCollapsibleActive,
-											isCollapsibleSubtotal,
-											isDataRow,
-											hasRowLink: Boolean(hasRowLink),
-											isTotal: row.render_type === 'row_total',
-											totalPosition: total_position
-										})
-									: cn(
-											row_lines ? 'border-b border-(--theme-table-row-border)' : 'border-0',
-											row_shading && isDataRow && !rowColorStyles ? 'even:bg-muted' : '',
-											'transition-colors',
-											hasRowLink ? 'cursor-pointer hover:bg-(--theme-table-hover)' : ''
-										),
-								rowSelectable && 'cursor-pointer hover:bg-(--theme-table-hover)',
-								rowSelected && 'bg-primary/10 even:bg-primary/10 hover:bg-primary/15',
-								rowDimmed && 'opacity-50'
-							)}
-							aria-selected={rowHighlightable ? rowSelected : undefined}
-							onmousedown={rowSelectable ? preventShiftTextSelection : undefined}
-							onclick={isCollapsibleSubtotal
-								? () => toggleGroupCollapse(subtotalGroupKey)
-								: hasRowLink
-									? () => handleRowClick(row)
-									: rowSelectable
-										? (e) => handleRowSelect(row, e)
-										: undefined}
-						>
-							{#each displayPivotData.columns
-								.map( (col, tableColumnIndex) => ({ col, tableColumnIndex, cellColumnMeta: displayPivotData.columnMeta.find((c) => c.key === col) }) )
-								.filter( ({ tableColumnIndex }) => shouldRenderCell(rowIndex, tableColumnIndex) ) as { col, tableColumnIndex, cellColumnMeta }, renderedCellIndex}
-								{@const cellEffectiveAlign = cellColumnMeta?.align ?? 'left'}
-								{@const hasColorViz = cellHasColorViz(cellColumnMeta, row, row[col])}
-								{@const colorStyles = hasColorViz
-									? calculateColorStyles(
-											cellColumnMeta,
-											col,
-											row,
-											vizRanges.get(col) || { min: 0, max: 0 },
-											defaultColorScale,
-											vizColorScales.get(col)
-										)
-									: null}
-								{@const isFrozenCell = freeze_columns > 0 && tableColumnIndex < freeze_columns}
-								{@const frozenCellLeft = isFrozenCell
-									? (frozenColumnOffsets[tableColumnIndex] ?? 0)
-									: 0}
-								{@const isLastFrozenCell = isFrozenCell && tableColumnIndex === freeze_columns - 1}
-								{@const dimensionRepeatSetting =
-									cellColumnMeta?.repeat_values !== undefined
-										? cellColumnMeta.repeat_values
-										: repeat_values}
-								{@const hasRowspan =
-									!collapsible &&
-									!dimensionRepeatSetting &&
-									(visibleRows[rowIndex].__rowspans?.[tableColumnIndex] ?? 1) > 1}
-								{@const cellZIndex = isFrozenCell
-									? (hasRowspan ? 12 : 10) + (freeze_columns - tableColumnIndex)
-									: freeze_columns > 0
-										? 1
-										: undefined}
-								{@const isTotalOrSubtotal =
-									row.render_type === 'row_total' || row.render_type === 'row_subtotal'}
-								{@const isEvenRow = rowIndex % 2 === 1}
-								{@const frozenCellBg =
-									row_shading && isDataRow && isEvenRow && !hasRowspan && !rowColorStyles
-										? 'bg-muted'
-										: 'bg-background'}
-								{@const cellEmphasis = getCellEmphasis(
-									row.render_type,
-									row.subtotal_level ?? 1,
-									tableColumnIndex,
-									cellColumnMeta?.render_type
-								)}
-								{@const cellClasses = cn(
-									// Base cell styles
-									'relative align-middle',
-
-									// Frozen column styling - use solid background for frozen cells
-									isFrozenCell && 'sticky',
-									// Frozen cells need solid backgrounds to prevent content showing through
-									// When row_shading is enabled, use shaded background on even rows to match the row shading
-									isFrozenCell && !isTotalOrSubtotal && frozenCellBg,
-
-									// Row type styling (totals, subtotals, etc.) — theme-driven via
-									// --theme-table-* vars (defaults match the old solid colors).
-									cellEmphasis === 'total'
-										? 'border-t border-foreground/40 dark:border-foreground/40 bg-(--theme-table-total-bg) font-semibold'
-										: cellEmphasis === 'subtotal'
-											? 'border-t border-foreground/40 dark:border-foreground/40 bg-(--theme-table-subtotal-bg) font-semibold'
-											: cellEmphasis === 'pivot'
-												? cn(
-														'bg-(--theme-table-pivot-bg) font-semibold',
-														cellColumnMeta?.render_type === 'column_subtotal' &&
-															'dark:border-r-(--theme-table-row-border)'
-													)
-												: '',
-
-									// Dimension cell merging background (for rowspan cells) - only if not frozen (frozen cells handle this via frozenCellBg)
-									// Use effective dimension count from pivotData config (accounts for converted pivots)
-									// Disabled in collapsible mode or when repeat_values is enabled since we don't use rowspans there
-									!collapsible &&
-										!isFrozenCell &&
-										!dimensionRepeatSetting &&
-										tableColumnIndex <
-											(pivotData.config.dimensions?.length ?? model.dimensions.length) &&
-										!model.serverSidePaginated &&
-										(visibleRows[rowIndex].__rowspans?.[tableColumnIndex] ?? 1) > 1
-										? 'bg-background'
-										: '',
-
-									// Text wrapping behavior
-									(cellColumnMeta?.wrap !== undefined ? cellColumnMeta.wrap : wrap)
-										? ''
-										: 'whitespace-nowrap',
-
-									// Vertical padding (reduced for sparkline columns)
-									model.allUnifiedColumns.some(
-										(column) => column.viz === 'sparkline' && col.includes(column.alias)
-									)
-										? 'pb-0.5'
-										: 'py-1',
-
-									// Horizontal padding (varies by column position)
-									tableColumnIndex === 0
-										? 'pr-3 pl-1'
-										: renderedCellIndex === filteredColumnCount - 1
-											? 'pr-3 pl-1.5'
-											: 'pl-1.5 pr-3',
-
-									// Text alignment
-									cellEffectiveAlign === 'right'
-										? 'text-right'
-										: cellEffectiveAlign === 'center'
-											? 'text-center'
-											: 'text-left',
-
-									// Visibility (hide link columns when configured)
-									col === link && shouldHideLinkColumn ? 'hidden' : ''
-								)}
-								{@const zIndexStyle = cellZIndex !== undefined ? `z-index: ${cellZIndex};` : ''}
-								{@const frozenCellStyle = isFrozenCell
-									? `left: ${frozenCellLeft}px; ${zIndexStyle}${isLastFrozenCell ? ' box-shadow: 2px 0 4px -2px rgba(0, 0, 0, 0.15);' : ''}`
-									: zIndexStyle}
-								{@const effectiveColorStyles =
-									hasColorViz && colorStyles ? colorStyles : rowColorStyles}
-								{@const colorVizStyle = effectiveColorStyles
-									? (() => {
-											const nextRow = visibleRows[rowIndex + 1];
-											const borders = getColorVizBorders(effectiveColorStyles, {
-												nextRowIsTotal:
-													nextRow?.render_type === 'row_total' ||
-													nextRow?.render_type === 'row_subtotal',
-												emphasis: cellEmphasis,
-												collapsible: Boolean(collapsible)
-											});
-											return (
-												`background-color: ${effectiveColorStyles.backgroundColor}; color: ${effectiveColorStyles.color};` +
-												(borders.bottom ? ` border-bottom: 1px solid ${borders.bottom};` : '') +
-												(borders.top ? ` border-top: 1px solid ${borders.top};` : '')
-											);
-										})()
-									: cellColumnMeta?.red_negatives &&
-										  !isNaN(Number(row[col])) &&
-										  Number(row[col]) < 0
-										? 'color: var(--theme-negative, rgb(220 38 38));'
-										: ''}
-								{@const cellRepeat =
-									cellColumnMeta?.repeat_values !== undefined
-										? cellColumnMeta.repeat_values
-										: repeat_values}
-								{@const effectiveRowspan =
-									!mergesRepeatedValues || cellRepeat
-										? 1
-										: (visibleRows[rowIndex].__rowspans?.[tableColumnIndex] ?? 1)}
-								<td
-									class={cellClasses}
-									rowspan={effectiveRowspan}
-									style={frozenCellStyle + colorVizStyle}
-								>
-									{#if checkEmptyDimCell(tableColumnIndex)}
-										<!-- Empty dimension cell in collapsible mode - keep cell but hide content -->
-									{:else if tableColumnIndex < (pivotData.config.dimensions?.length ?? 0) && row[col] === null && row.__dimKey?.split('|~|')[tableColumnIndex] === '[[GROUPED]]'}
-										<!-- Leave grouped-out dimension values blank -->
-									{:else if row.render_type !== 'cell_data' && (row.__hideCell as Record<string, boolean> | undefined)?.[col]}
-										{#if !collapsible}<span class="text-muted-foreground opacity-70">–</span>{/if}
-									{:else if row[col] === null}
-										<!-- Regular null values show "null" -->
-										<span class="text-muted-foreground opacity-70">–</span>
-									{:else}
-										{@const value =
-											typeof row[col] === 'string' ||
-											typeof row[col] === 'number' ||
-											row[col] instanceof Date ||
-											row[col] === undefined
-												? row[col]
-												: String(row[col])}
-										{@const columnMeta = displayPivotData.columnMeta.find((c) => c.key === col)}
-										{@const dynamicFmt = getDynamicFormat(cellColumnMeta, row)}
-										{@const cellDisplayFormat =
-											dynamicFmt || getColumnDisplayFormat(cellColumnMeta)}
-										{@const sparklineVizConfig = model.allUnifiedColumns.find(
-											(column) =>
-												column.viz === 'sparkline' && column.alias === (columnMeta?.alias || col)
-										)?.sparklineVizConfig as SparklineColumnProps | undefined}
-
-										{@const indentAmount = isCollapsibleActive
-											? getIndentAmount(collapsibleRow, tableColumnIndex, numDimensions)
-											: 0}
-										{#snippet cellContent()}
-											{#if cellColumnMeta?.viz === 'bar'}
-												<BarVisualization
-													value={Number(row[col])}
-													columnMeta={cellColumnMeta}
-													{row}
-													range={vizRanges.get(col) || { min: 0, max: 0 }}
-												/>
-											{/if}
-
-											<!-- Collapse/expand chevron for subtotal rows - appears in the subtotal's dimension column -->
-											{#if isCollapsibleSubtotal && tableColumnIndex === (collapsibleRow.subtotal_level ?? 1) - 1}
-												<ChevronRight
-													class="text-muted-foreground -mt-px mr-0.5 inline-block h-3.5 w-3.5 align-middle transition-transform duration-200 ease-in-out {isGroupCollapsed
-														? ''
-														: 'rotate-90'}"
-												/>
-											{/if}
-
-											<span
-												class={cn(
-													'relative inline align-middle',
-													// Only apply z-10 when there are background visualizations that need to be layered beneath the text
-													(cellColumnMeta?.viz === 'bar' || hasColorViz || rowColorStyles) &&
-														'z-10',
-													cellEffectiveAlign === 'center'
-														? 'text-center'
-														: cellEffectiveAlign === 'right'
-															? 'text-right'
-															: 'text-left',
-													cellColumnMeta?.viz === 'bar' &&
-														cellColumnMeta?.bar_options?.hide_labels &&
-														'opacity-0',
-													// Cursor for comparison tooltips
-													cellColumnMeta?.comparison?.compare_vs ? 'cursor-help' : ''
-												)}
-												style={indentAmount > 0 ? `padding-left: ${indentAmount}rem` : undefined}
-												{...createTooltipHandlers(
-													cellColumnMeta?.comparison,
-													row,
-													rows,
-													model.dimensions,
-													model.pivots,
-													cellColumnMeta?.comparison?.id, // Pass comparison ID from metadata
-													cellColumnMeta?.alias,
-													col,
-													measures_first,
-													dynamicFmt || cellColumnMeta?.fmt // user's format for customFormat parameter
-												)}
-											>
-												{#if sparklineVizConfig}
-													<SparklineTableCell {value} {sparklineVizConfig} />
-												{:else if cellColumnMeta?.viz === 'delta'}
-													{@const deltaOptions = cellColumnMeta?.delta_options}
-													{@const neutralRange = deltaOptions?.neutral_range ?? [0, 0]}
-													<DeltaDisplay
-														{value}
-														fmt={cellDisplayFormat}
-														className="text-xs"
-														downIsGood={cellColumnMeta?.delta_options?.down_is_good}
-														showSymbol={cellColumnMeta?.delta_options?.show_symbol}
-														symbolPosition={cellColumnMeta?.delta_options?.symbol_position}
-														{neutralRange}
-													/>
-												{:else if cellColumnMeta?.html && typeof value === 'string' && row.render_type === 'cell_data'}
-													{@html sanitizeHtmlCell(value)}
-												{:else}
-													{@const imageUrl = cellColumnMeta?.image
-														? (row[`__image_${cellColumnMeta.alias}`] ?? row[cellColumnMeta.image])
-														: null}
-													{@const logoDomain = cellColumnMeta?.logo
-														? (row[`__logo_${cellColumnMeta.alias}`] ?? row[cellColumnMeta.logo])
-														: null}
-													{@const showImageLabel = !cellColumnMeta?.image_options?.hide_label}
-													{@const showLogoLabel = !cellColumnMeta?.logo_options?.hide_label}
-													{@const logoSize = cellColumnMeta?.logo_options?.size ?? 'base'}
-													{@const logoGrayscale = cellColumnMeta?.logo_options?.grayscale ?? false}
-													{@const logoSizeMap = {
-														sm: '1em',
-														base: '1.25em',
-														lg: '1.75em',
-														xl: '2.5em'
-													}}
-													{@const logoHeight = logoSizeMap[logoSize] ?? logoSizeMap.base}
-													{@const logoLightUrl = logoDomain
-														? getLogoUrl(String(logoDomain), 'light', 'monogram', logoGrayscale)
-														: null}
-													{@const logoDarkUrl = logoDomain
-														? getLogoUrl(String(logoDomain), 'dark', 'monogram', logoGrayscale)
-														: null}
-
-													{#if logoDomain && row.render_type === 'cell_data' && logoLightUrl && logoDarkUrl}
-														<img
-															src={logoLightUrl}
-															alt={String(logoDomain)}
-															style="height: {logoHeight}; width: auto;"
-															class="mr-1 inline-block -translate-y-[0.1em] align-middle dark:hidden"
-														/>
-														<img
-															src={logoDarkUrl}
-															alt={String(logoDomain)}
-															style="height: {logoHeight}; width: auto;"
-															class="mr-1 hidden -translate-y-[0.1em] align-middle dark:inline-block"
-														/>
-														{#if showLogoLabel}
-															<span class="align-middle">
-																{cellColumnMeta?.link_label ||
-																	formatValue(
-																		value,
-																		cellDisplayFormat,
-																		row[col] === undefined
-																			? '-'
-																			: typeof row[col] === 'object'
-																				? JSON.stringify(row[col])
-																				: String(row[col]),
-																		formatRanges.get(col),
-																		cellColumnMeta?.type,
-																		projectSettings.first_day_of_week
-																	) ||
-																	''}
-															</span>
-														{/if}
-													{:else if imageUrl && row.render_type === 'cell_data'}
-														<img
-															src={String(imageUrl)}
-															alt={cellColumnMeta?.image_options?.alt ?? ''}
-															style="height: {cellColumnMeta?.image_options?.height
-																? `${cellColumnMeta?.image_options?.height}px`
-																: 'auto'}; width: {cellColumnMeta?.image_options?.width
-																? `${cellColumnMeta?.image_options?.width}px`
-																: 'auto'}; vertical-align: middle;"
-															class="mr-1 inline h-auto max-w-full rounded-none border-1"
-														/>
-														{#if showImageLabel}
-															<span class="align-middle">
-																{cellColumnMeta?.link_label ||
-																	formatValue(
-																		value,
-																		cellDisplayFormat,
-																		row[col] === undefined
-																			? '-'
-																			: typeof row[col] === 'object'
-																				? JSON.stringify(row[col])
-																				: String(row[col]),
-																		formatRanges.get(col),
-																		cellColumnMeta?.type,
-																		projectSettings.first_day_of_week
-																	) ||
-																	''}
-															</span>
-														{/if}
-													{:else}
-														{cellColumnMeta?.link_label ||
-															formatValue(
-																value,
-																cellDisplayFormat,
-																row[col] === undefined
-																	? '-'
-																	: typeof row[col] === 'object'
-																		? JSON.stringify(row[col])
-																		: String(row[col]),
-																formatRanges.get(col),
-																cellColumnMeta?.type,
-																projectSettings.first_day_of_week
-															) ||
-															''}
-													{/if}
-												{/if}
-											</span>
-										{/snippet}
-
-										{@const href = getCellHref(cellColumnMeta, row)}
-										{@const transformedDimHref = href
-											? transformInternalLink(String(href), rendererContext.context, page.params, {
-													hrefIncludesProjectSlug: false
-												})
-											: null}
-										{#if transformedDimHref && row.render_type === 'cell_data'}
-											<a
-												href={transformedDimHref}
-												target={cellColumnMeta?.link_new_tab ? '_blank' : undefined}
-												rel={cellColumnMeta?.link_new_tab ? 'noopener noreferrer' : undefined}
-												class="text-(--theme-table-link) no-underline hover:opacity-80"
-												onclick={(e) => {
-													const merged = mergeCurrentSearchParams(transformedDimHref);
-													if (
-														merged !== transformedDimHref &&
-														e.currentTarget instanceof HTMLAnchorElement
-													) {
-														e.currentTarget.href = merged;
-													}
-												}}
-											>
-												{@render cellContent()}
-											</a>
-										{:else}
-											{@render cellContent()}
-										{/if}
-									{/if}
-								</td>
-							{/each}
-							<!-- Add chevron column for tables with row links - always render cell for alignment -->
-							{#if link}
-								{@const chevronRowClasses = cn(
-									'whitespace-nowrap py-1 pr-1.5 pl-2 w-8 text-center align-middle',
-									// Row type styling for chevron column - matches cell styling
-									row.render_type === 'row_total'
-										? 'border-t border-foreground/40 dark:border-foreground/40 bg-(--theme-table-total-bg)'
-										: row.render_type === 'row_subtotal'
-											? 'border-t border-foreground/40 dark:border-foreground/40 bg-(--theme-table-subtotal-bg)'
-											: ''
-								)}
-								<td class={chevronRowClasses}>
-									{#if hasRowLink}
-										<ChevronRight class="text-muted-foreground inline-block h-4 w-4" />
-									{/if}
-								</td>
-							{/if}
-						</tr>
-					{/each}
-				</tbody>
-			{:else if loading}
-				<!-- Placeholder rows during loading -->
-				<TableLoadingSkeleton
-					rowCount={Math.min(page_size ?? 10, 10)}
-					rowLines={row_lines}
-					rowShading={row_shading}
-					hasLink={!!link}
-				/>
-			{:else}
-				<!-- No results state -->
-				<TableNoResults
-					message={crossFilter.filtered && !error ? 'No data for this selection' : undefined}
-				/>
-			{/if}
-		</table>
-
-		{#if loading}
-			<div class="absolute top-1 right-2">
-				<LoaderCircle class="text-muted-foreground h-4 w-4 animate-spin [animation-duration:1s]" />
-			</div>
-		{/if}
-	</div>
+			{@render tableElement()}
+			{@render loadingSpinner()}
+		</div>
+	{/if}
 {/snippet}
+
+{#snippet loadingSpinner()}
+	{#if loading || (loadsInChunks && model.rowChunks.loading)}
+		<div class="absolute top-1 right-2 z-70">
+			<LoaderCircle class="text-muted-foreground h-4 w-4 animate-spin [animation-duration:1s]" />
+		</div>
+	{/if}
+{/snippet}
+
+{#snippet tableElement(rowWindow?: RowWindow)}
+	<table
+		class={cn(
+			'm-0 w-full rounded-md text-xs tabular-nums transition-opacity',
+			// Collapsed borders belong to the table, so they would scroll away from frozen rows
+			rowWindow && 'border-separate border-spacing-0',
+			hasData && query.loading && 'opacity-50'
+		)}
+		aria-rowcount={rowWindow?.partial
+			? displayPivotData.headerLevels.length + rowWindow.count
+			: undefined}
+	>
+		{#if (!loading || keepsRowsWhileLoading) && !showNoResults}
+			<TableHeader
+				headerLevels={displayPivotData.headerLevels}
+				columnMeta={displayPivotData.columnMeta}
+				columns={displayPivotData.columns}
+				config={displayPivotData.config}
+				{measures_first}
+				{wrap_titles}
+				{format_titles}
+				{link}
+				{shouldHideLinkColumn}
+				{currentSort}
+				onHeaderClick={handleHeaderClick}
+				{freeze_columns}
+				{frozenColumnOffsets}
+				sticky={Boolean(rowWindow)}
+				raised={rowWindow?.scrolled}
+				widestText={rowWindow && widestText}
+			/>
+			<tbody>
+				{#if rowWindow}
+					{#each rowWindow.drawn as rowIndex (rowKey(rowIndex))}
+						{@const row = rowIndex < 0 ? undefined : rowAt(rowIndex)}
+						{#if rowIndex === GAP_ABOVE || rowIndex === GAP_BELOW}
+							<!-- Undrawn rows: lines at the usual height, so scrolling fast never shows a blank area -->
+							<tr aria-hidden="true">
+								<td
+									class="row-gap p-0"
+									colspan={shownCells.length + (link ? 1 : 0)}
+									style:height="{rowWindow.gapHeight(rowIndex)}px"
+									style:--row-height="{rowWindow.rowHeight}px"
+								></td>
+							</tr>
+						{:else if row}
+							{@render tableRow(row, rowIndex, rowWindow)}
+						{:else}
+							<!-- Not loaded yet -->
+							<tr style:height="{rowWindow.rowHeight}px">
+								{#each shownCells as { col } (col)}
+									<td class="px-1.5 align-middle">
+										<span class="bg-muted block h-2.5 w-2/3 rounded"></span>
+									</td>
+								{/each}
+								{#if link}<td></td>{/if}
+							</tr>
+						{/if}
+					{/each}
+				{:else}
+					{#each visibleRows as row, rowIndex (rowKey(rowIndex))}
+						{@render tableRow(row, rowIndex)}
+					{/each}
+				{/if}
+			</tbody>
+		{:else if loading}
+			<!-- Placeholder rows during loading -->
+			<TableLoadingSkeleton
+				rowCount={Math.min(page_size ?? 10, 10)}
+				rowLines={row_lines}
+				rowShading={row_shading}
+				hasLink={!!link}
+			/>
+		{:else}
+			<!-- No results state -->
+			<TableNoResults
+				message={crossFilter.filtered && !error ? 'No data for this selection' : undefined}
+			/>
+		{/if}
+	</table>
+{/snippet}
+
+{#snippet tableRow(row: TableRowData, rowIndex: number, rowWindow?: RowWindow)}
+	{@const isDataRow = row.render_type === 'cell_data' || row.render_type === undefined}
+	{@const hasRowLink = link && row[link]}
+	{@const stickyStyle = rowWindow?.stickyStyle(rowIndex)}
+	<!-- Frozen rows only take their lines with them if cells draw them. Every row draws one, visible or
+		not, so that all rows are equally tall. -->
+	{@const lines = !rowWindow
+		? ''
+		: !row_lines || isCollapsibleActive
+			? 'border-t border-transparent'
+			: rowIndex === rowCount - 1
+				? 'border-y border-(--theme-table-row-border)'
+				: 'border-t border-(--theme-table-row-border)'}
+	{@const rowCells =
+		mergedColumns.size > 0
+			? tableCells.filter((c) => cellRowspan(rowIndex, c.tableColumnIndex, rowWindow) > 0)
+			: tableCells}
+	{@const subtotalGroupKey = isCollapsibleActive
+		? getSubtotalGroupKey(row as CollapsibleRow)
+		: null}
+	<!-- Row conditional colors -->
+	{@const rowColorStyles =
+		isDataRow && row['__row_conditional_colors']
+			? calculateColorStylesFromHex(String(row['__row_conditional_colors']))
+			: null}
+	{@const shaded = Boolean(row_shading && isDataRow && !rowColorStyles && rowIndex % 2 === 1)}
+	<!-- Cross-filter: selectable data rows highlight their own selection and dim the rest -->
+	{@const rowHighlightable = rowsHighlightable && isDataRow}
+	{@const rowSelectable = rowsSelectable && isDataRow}
+	{@const rowSelected = rowHighlightable && isRowSelected(row)}
+	{@const rowDimmed = rowHighlightable && crossFilter.hasPeerSelection && !rowSelected}
+	<tr
+		class={cn(
+			isCollapsibleActive
+				? getRowClasses({
+						rowLines: row_lines,
+						rowShaded: shaded,
+						isCollapsibleActive,
+						isCollapsibleSubtotal: subtotalGroupKey !== null,
+						isDataRow,
+						hasRowLink: Boolean(hasRowLink),
+						isTotal: row.render_type === 'row_total',
+						totalPosition: total_position
+					})
+				: cn(
+						row_lines && !rowWindow ? 'border-b border-(--theme-table-row-border)' : 'border-0',
+						shaded ? 'bg-muted' : '',
+						'transition-colors',
+						hasRowLink ? 'cursor-pointer hover:bg-(--theme-table-hover)' : ''
+					),
+			rowSelectable && 'cursor-pointer hover:bg-(--theme-table-hover)',
+			rowSelected && 'bg-primary/10 hover:bg-primary/15',
+			rowDimmed && 'opacity-50',
+			stickyStyle && 'bg-background sticky'
+		)}
+		style={stickyStyle}
+		data-row={rowWindow && rowIndex}
+		aria-rowindex={rowWindow?.partial
+			? displayPivotData.headerLevels.length + rowIndex + 1
+			: undefined}
+		aria-selected={rowHighlightable ? rowSelected : undefined}
+		onmousedown={rowSelectable ? preventShiftTextSelection : undefined}
+		onclick={subtotalGroupKey !== null
+			? () => handleGroupClick(subtotalGroupKey, rowIndex, rowWindow)
+			: hasRowLink
+				? () => handleRowClick(row)
+				: rowSelectable
+					? (e) => handleRowSelect(row, e)
+					: undefined}
+	>
+		{#each rowCells as cell (cell.tableColumnIndex)}
+			{@const { col, tableColumnIndex } = cell}
+			{@const rowspan =
+				mergedColumns.size > 0 ? cellRowspan(rowIndex, tableColumnIndex, rowWindow) : 1}
+			<td
+				class={cellClass(row, cell, {
+					lines,
+					shaded,
+					merged: rowspan > 1,
+					inScroller: Boolean(rowWindow)
+				})}
+				{rowspan}
+				style={cellStyle(row, rowIndex, cell, rowColorStyles, rowspan > 1, Boolean(rowWindow))}
+			>
+				{#if isBlankCell(row, cell, rowWindow?.isHeldAway(rowIndex))}
+					<!-- Another row or cell shows this value -->
+				{:else if row.render_type !== 'cell_data' && (row.__hideCell as Record<string, boolean> | undefined)?.[col]}
+					{#if !collapsible}<span class="text-muted-foreground opacity-70">–</span>{/if}
+				{:else if row[col] === null}
+					<!-- Regular null values show "null" -->
+					<span class="text-muted-foreground opacity-70">–</span>
+				{:else if rowspan > 1 && rowWindow}
+					<div class="sticky" style:top={rowWindow.labelTop}>
+						{@render cellContent(row, cell, subtotalGroupKey, rowColorStyles)}
+					</div>
+				{:else}
+					{@render cellContent(row, cell, subtotalGroupKey, rowColorStyles)}
+				{/if}
+			</td>
+		{/each}
+		<!-- Add chevron column for tables with row links - always render cell for alignment -->
+		{#if link}
+			{@const chevronRowClasses = cn(
+				'whitespace-nowrap py-1 pr-1.5 pl-2 w-8 text-center align-middle',
+				lines,
+				// Row type styling for chevron column - matches cell styling
+				row.render_type === 'row_total'
+					? 'border-t border-foreground/40 dark:border-foreground/40 bg-(--theme-table-total-bg)'
+					: row.render_type === 'row_subtotal'
+						? 'border-t border-foreground/40 dark:border-foreground/40 bg-(--theme-table-subtotal-bg)'
+						: ''
+			)}
+			<td class={chevronRowClasses}>
+				{#if hasRowLink}
+					<ChevronRight class="text-muted-foreground inline-block h-4 w-4" />
+				{/if}
+			</td>
+		{/if}
+	</tr>
+{/snippet}
+
+{#snippet cellContent(
+	row: TableRowData,
+	cell: TableCell,
+	subtotalGroupKey: string | null,
+	rowColorStyles: ColorStylesResult | null
+)}
+	{@const href = cellHref(row, cell)}
+	{#if href}
+		<a
+			{href}
+			target={cell.cellColumnMeta?.link_new_tab ? '_blank' : undefined}
+			rel={cell.cellColumnMeta?.link_new_tab ? 'noopener noreferrer' : undefined}
+			class="text-(--theme-table-link) no-underline hover:opacity-80"
+			onclick={(e) => followCellLink(e, href)}
+		>
+			{@render labelledCell(row, cell, subtotalGroupKey, rowColorStyles)}
+		</a>
+	{:else}
+		{@render labelledCell(row, cell, subtotalGroupKey, rowColorStyles)}
+	{/if}
+{/snippet}
+
+{#snippet labelledCell(
+	row: TableRowData,
+	cell: TableCell,
+	subtotalGroupKey: string | null,
+	rowColorStyles: ColorStylesResult | null
+)}
+	{@const { col, tableColumnIndex, cellColumnMeta } = cell}
+	{#if cellColumnMeta?.viz === 'bar'}
+		<BarVisualization
+			value={Number(row[col])}
+			columnMeta={cellColumnMeta}
+			{row}
+			range={vizRanges.get(col) || { min: 0, max: 0 }}
+		/>
+	{/if}
+
+	<!-- Collapse/expand chevron for subtotal rows - appears in the subtotal's dimension column -->
+	{#if subtotalGroupKey !== null && tableColumnIndex === (row.subtotal_level ?? 1) - 1}
+		<ChevronRight
+			class="text-muted-foreground -mt-px mr-0.5 inline-block h-3.5 w-3.5 align-middle transition-transform duration-200 ease-in-out {effectiveCollapsedGroups.has(
+				subtotalGroupKey
+			)
+				? ''
+				: 'rotate-90'}"
+		/>
+	{/if}
+
+	{@const textClass =
+		rowColorStyles || cellHasColorViz(cellColumnMeta, row, row[col])
+			? cell.textClassOverColor
+			: cell.textClass}
+	{@const indentAmount = isCollapsibleActive
+		? getIndentAmount(
+				row as CollapsibleRow,
+				tableColumnIndex,
+				pivotData.config.dimensions?.length ?? 0
+			)
+		: 0}
+	{@const textStyle = indentAmount > 0 ? `padding-left: ${indentAmount}rem` : undefined}
+	{#if cellColumnMeta?.comparison}
+		<span
+			class={textClass}
+			style={textStyle}
+			{...createTooltipHandlers(
+				cellColumnMeta.comparison,
+				row,
+				rows,
+				model.dimensions,
+				model.pivots,
+				cellColumnMeta.comparison.id, // Pass comparison ID from metadata
+				cellColumnMeta.alias,
+				col,
+				measures_first,
+				getDynamicFormat(cellColumnMeta, row) || cellColumnMeta.fmt // user's format for customFormat parameter
+			)}
+		>
+			{@render cellValue(row, cell)}
+		</span>
+	{:else if cell.isPlainText}
+		<span class={textClass} style={textStyle}>{formatCell(row, col, cellColumnMeta)}</span>
+	{:else}
+		<span class={textClass} style={textStyle}>{@render cellValue(row, cell)}</span>
+	{/if}
+{/snippet}
+
+{#snippet cellValue(row: TableRowData, { col, cellColumnMeta }: TableCell)}
+	{@const value = displayableValue(row[col])}
+	{@const sparklineVizConfig = model.allUnifiedColumns.find(
+		(column) => column.viz === 'sparkline' && column.alias === (cellColumnMeta?.alias || col)
+	)?.sparklineVizConfig as SparklineColumnProps | undefined}
+	{@const imageUrl =
+		cellColumnMeta?.image && row.render_type === 'cell_data'
+			? (row[`__image_${cellColumnMeta.alias}`] ?? row[cellColumnMeta.image])
+			: null}
+	{@const logoDomain =
+		cellColumnMeta?.logo && row.render_type === 'cell_data'
+			? (row[`__logo_${cellColumnMeta.alias}`] ?? row[cellColumnMeta.logo])
+			: null}
+	{@const logoGrayscale = cellColumnMeta?.logo_options?.grayscale ?? false}
+	{@const logoLightUrl = logoDomain
+		? getLogoUrl(String(logoDomain), 'light', 'monogram', logoGrayscale)
+		: null}
+	{@const logoDarkUrl = logoDomain
+		? getLogoUrl(String(logoDomain), 'dark', 'monogram', logoGrayscale)
+		: null}
+	{#if sparklineVizConfig}
+		<SparklineTableCell {value} {sparklineVizConfig} />
+	{:else if cellColumnMeta?.viz === 'delta'}
+		<DeltaDisplay
+			{value}
+			fmt={getCellDisplayFormat(cellColumnMeta, row)}
+			className="text-xs"
+			downIsGood={cellColumnMeta.delta_options?.down_is_good}
+			showSymbol={cellColumnMeta.delta_options?.show_symbol}
+			symbolPosition={cellColumnMeta.delta_options?.symbol_position}
+			neutralRange={cellColumnMeta.delta_options?.neutral_range ?? [0, 0]}
+		/>
+	{:else if cellColumnMeta?.html && typeof value === 'string' && row.render_type === 'cell_data'}
+		{@html sanitizeHtmlCell(value)}
+	{:else if logoDomain && logoLightUrl && logoDarkUrl}
+		{@const logoHeight = getLogoHeight(cellColumnMeta)}
+		<img
+			src={logoLightUrl}
+			alt={String(logoDomain)}
+			style="height: {logoHeight}; width: auto;"
+			class="mr-1 inline-block max-w-none -translate-y-[0.1em] align-middle dark:hidden"
+		/>
+		<img
+			src={logoDarkUrl}
+			alt={String(logoDomain)}
+			style="height: {logoHeight}; width: auto;"
+			class="mr-1 hidden max-w-none -translate-y-[0.1em] align-middle dark:inline-block"
+		/>
+		{#if !cellColumnMeta?.logo_options?.hide_label}
+			<span class="align-middle">{formatCell(row, col, cellColumnMeta)}</span>
+		{/if}
+	{:else if imageUrl}
+		{@const imageOptions = cellColumnMeta?.image_options}
+		<!-- A percentage max-width makes a column ignore the image when it works out its own width, so
+			only images without a size of their own shrink to fit -->
+		<img
+			src={String(imageUrl)}
+			alt={imageOptions?.alt ?? ''}
+			style="height: {imageOptions?.height
+				? `${imageOptions.height}px`
+				: 'auto'}; width: {imageOptions?.width
+				? `${imageOptions.width}px`
+				: 'auto'}; vertical-align: middle;"
+			class={[
+				'mr-1 inline h-auto rounded-none border-1',
+				imageOptions?.width || imageOptions?.height ? 'max-w-none' : 'max-w-full'
+			]}
+		/>
+		{#if !imageOptions?.hide_label}
+			<span class="align-middle">{formatCell(row, col, cellColumnMeta)}</span>
+		{/if}
+	{:else}
+		{formatCell(row, col, cellColumnMeta)}
+	{/if}
+{/snippet}
+
+<svelte:window onbeforeprint={() => setPrinting(true)} onafterprint={() => setPrinting(false)} />
 
 <!-- prettier-ignore -->
 <div class={cn("relative flex w-full flex-col", !printing && 'h-full', query.loading && 'pointer-events-none select-none')}>
@@ -1451,7 +1737,7 @@
 	{@render searchInput()}
 
 	<div bind:this={mainTableContainer}>
-		{@render tableContent()}
+		{@render tableContent(infiniteScroll ? inlineWindow : undefined)}
 	</div>
 
 	{@render footer(false)}
@@ -1469,6 +1755,7 @@
 		{info}
 		{info_link}
 		{info_link_title}
+		fill={infiniteScroll}
 	>
 		<PivotLimitWarning
 			rowLimitExceeded={pivotRowLimitExceeded}
@@ -1478,7 +1765,7 @@
 			hasSubtotals={model.needsSubtotals}
 		/>
 		{@render searchInput()}
-		{@render tableContent()}
+		{@render tableContent(infiniteScroll ? fullscreenWindow : undefined, true)}
 		{@render footer(true)}
 	</TableFullscreenModal>
 {/if}
@@ -1506,6 +1793,21 @@
 					totalRows={effectiveCount}
 					loading={query.loading}
 				/>
+			{:else if infiniteScroll && hasData}
+				{@const rowWindow = inFullscreen ? fullscreenWindow : inlineWindow}
+				{@const totalsAbove = total_position === 'top' ? grandTotalCount : 0}
+				{#if rowWindow.scrollable}
+					<TableScrollStatus
+						first={Math.max(1, rowWindow.firstVisible - totalsAbove + 1)}
+						last={Math.min(rowWindow.lastVisible - totalsAbove + 1, rowCount - grandTotalCount)}
+						total={rowCount - grandTotalCount}
+						limit={rowWindow.count - grandTotalCount}
+						scrolled={rowWindow.scrolled}
+						failed={loadsInChunks && model.rowChunks.failed}
+						onBackToTop={() => rowWindow.scrollToTop()}
+						onRetry={() => model.rowChunks.retry()}
+					/>
+				{/if}
 			{/if}
 		</div>
 		{#if !printing && hasData}
@@ -1739,3 +2041,48 @@
 <div class="hidden">
 	{@render children?.()}
 </div>
+
+<style>
+	/* Scrollbars that hide until used give no sign that a table has more rows than it shows. */
+	.row-scroller::-webkit-scrollbar {
+		width: 8px;
+		height: 8px;
+	}
+
+	.row-scroller::-webkit-scrollbar-thumb {
+		background: rgb(125 125 125 / 0.45);
+		border-radius: 8px;
+	}
+
+	.row-scroller::-webkit-scrollbar-thumb:hover {
+		background: rgb(125 125 125 / 0.7);
+	}
+
+	@supports not selector(::-webkit-scrollbar) {
+		.row-scroller {
+			scrollbar-width: thin;
+		}
+	}
+
+	/* The table keeps its own place when rows above it turn out taller than expected (row-window). */
+	.row-scroller {
+		overflow-anchor: none;
+	}
+
+	@media print {
+		.row-scroller {
+			max-height: none !important;
+			overflow: visible;
+		}
+
+		.row-scroller :global(thead) {
+			position: static;
+			box-shadow: none;
+		}
+	}
+
+	.row-gap {
+		background-image: linear-gradient(to top, var(--theme-table-row-border) 1px, transparent 1px);
+		background-size: 100% var(--row-height);
+	}
+</style>
