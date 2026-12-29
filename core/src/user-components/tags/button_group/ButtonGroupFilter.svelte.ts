@@ -80,6 +80,11 @@ export class ButtonGroupFilter extends Filter<string | string[]> {
 		return templateValues;
 	}
 
+	override get selectionLabel(): string | undefined {
+		const { label } = this.templateValues;
+		return typeof label === 'string' && label ? label : undefined;
+	}
+
 	constructor(init: FilterInit<'button_group', ButtonGroupAttributes>, deps: FilterDeps) {
 		let processedInitialValue: string | string[] | undefined;
 		const rawInitial = init.attributes.initial_value;

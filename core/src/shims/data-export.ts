@@ -1,6 +1,10 @@
 import type { CellStyle, RowDef, SheetImage, WriteSheet } from 'hucre';
 import type { QueryInfo, QueryInfoContext } from '../query-info-context.svelte';
 import type { Query } from '../Query.svelte';
+import type { Filters } from '../Filters.svelte';
+import Markdoc, { type RenderableTreeNode } from '@markdoc/markdoc';
+import { extractFilterIds } from '../interpolate-query-strings';
+import type { InlineQueries } from '../user-components/common/inline-queries';
 import formatTitle from '../user-components/formatTitle';
 import { tags } from '../index';
 import { logger } from './logger';
@@ -53,6 +57,8 @@ export interface ExcelExportNamesOptions {
 	title?: string;
 	fallbackFilename: string;
 	fallbackWorksheetName?: string;
+	/** Labels of the page's current input selections, appended to the filename (not the sheet name). */
+	selections?: readonly string[];
 }
 
 export type ExportableQueryInfo = Pick<QueryInfo, 'tag' | 'title'> & {
@@ -354,21 +360,125 @@ export function getUniqueSheetName(baseName: string, usedNames: Set<string>): st
 	return fallback;
 }
 
+// Enough for "Sales – Jul 2026 – Electronics"; more would bury the title in a long name.
+const MAX_FILENAME_SELECTIONS = 3;
+const MAX_SELECTION_LABEL_LENGTH = 40;
+const FILENAME_SEPARATOR = ' – ';
+
+const isWordChar = (char: string | undefined) =>
+	!!char && (char.toLowerCase() !== char.toUpperCase() || (char >= '0' && char <= '9'));
+
+/** Whether `phrase` appears in `text` as whole words, ignoring case. */
+function containsPhrase(text: string, phrase: string): boolean {
+	const haystack = text.toLowerCase();
+	const needle = phrase.trim().toLowerCase();
+	if (!needle) return false;
+	for (let at = haystack.indexOf(needle); at !== -1; at = haystack.indexOf(needle, at + 1)) {
+		if (!isWordChar(haystack[at - 1]) && !isWordChar(haystack[at + needle.length])) return true;
+	}
+	return false;
+}
+
+function truncateLabel(label: string): string {
+	const trimmed = label.trim();
+	if (trimmed.length <= MAX_SELECTION_LABEL_LENGTH) return trimmed;
+	return `${trimmed.slice(0, MAX_SELECTION_LABEL_LENGTH - 1).trimEnd()}…`;
+}
+
+/**
+ * Input ids a component reads: its `filters` list, `{{id}}` references in its own and its child
+ * tags' attributes, and the inputs its `data` inline query reads.
+ */
+export function referencedInputIds(
+	tag: RenderableTreeNode,
+	inlineQueries?: Pick<InlineQueries, 'filterIdsOf'>
+): Set<string> {
+	const ids = new Set<string>();
+	const visitValue = (key: string, value: unknown) => {
+		if (typeof value === 'string') {
+			for (const id of extractFilterIds(value)) ids.add(id);
+			if (key === 'filters') ids.add(value.trim());
+			if (key === 'data' && inlineQueries) {
+				for (const id of inlineQueries.filterIdsOf(value)) ids.add(id);
+			}
+		} else if (Array.isArray(value)) {
+			for (const item of value) visitValue(key, item);
+		} else if (value && typeof value === 'object' && !Markdoc.Tag.isTag(value)) {
+			for (const [nestedKey, nested] of Object.entries(value)) visitValue(nestedKey, nested);
+		}
+	};
+	const visitTag = (node: RenderableTreeNode) => {
+		if (!Markdoc.Tag.isTag(node)) return;
+		for (const [key, value] of Object.entries(node.attributes)) visitValue(key, value);
+		node.children.forEach(visitTag);
+	};
+	visitTag(tag);
+	return ids;
+}
+
+export interface SelectionLabelsOptions {
+	/** Values of the repeat iterations the component renders in, outermost first. */
+	repeatValues?: readonly unknown[];
+	/** Input ids in the order they appear on the page; inputs not listed follow in registration order. */
+	renderedOrder?: readonly string[];
+	/** Only these inputs are named; omitted, every input with a selection is. */
+	inputIds?: ReadonlySet<string>;
+	/** The component's resolved title: a selection it already names ("Sales for Electronics") is left out. */
+	title?: string;
+}
+
+/** The component's input selections, then its repeat values, ready for a filename. */
+export function selectionLabels(
+	pageFilters: Pick<Filters, 'filterIds' | 'get'> | undefined,
+	{ repeatValues = [], renderedOrder = [], inputIds, title }: SelectionLabelsOptions = {}
+): string[] {
+	const position = (id: string) => {
+		const index = renderedOrder.indexOf(id);
+		return index === -1 ? renderedOrder.length : index;
+	};
+	const ids = (pageFilters?.filterIds ?? [])
+		.filter((id) => !inputIds || inputIds.has(id))
+		.sort((a, b) => position(a) - position(b));
+
+	const unique = (labels: (string | undefined)[]): string[] => {
+		const out: string[] = [];
+		for (const label of labels) {
+			if (!label?.trim() || (title && containsPhrase(title, label))) continue;
+			const truncated = truncateLabel(label);
+			if (!out.includes(truncated)) out.push(truncated);
+		}
+		return out;
+	};
+	// Repeat values tell one iteration's download from the next, so they keep their slots.
+	const repeatLabels = unique(
+		repeatValues.map((value) =>
+			typeof value === 'string' || typeof value === 'number' ? String(value) : undefined
+		)
+	).slice(0, MAX_FILENAME_SELECTIONS);
+	const inputLabels = unique(ids.map((id) => pageFilters?.get(id)?.selectionLabel))
+		.filter((label) => !repeatLabels.includes(label))
+		.slice(0, MAX_FILENAME_SELECTIONS - repeatLabels.length);
+	return [...inputLabels, ...repeatLabels];
+}
+
 export function getExcelExportNames({
 	title,
 	fallbackFilename,
-	fallbackWorksheetName = 'Data'
+	fallbackWorksheetName = 'Data',
+	selections = []
 }: ExcelExportNamesOptions): { filename: string; worksheetName: string } {
 	const exportTitle = title?.trim();
+	const withSelections = (base: string) =>
+		[base, ...selections.slice(0, MAX_FILENAME_SELECTIONS)].join(FILENAME_SEPARATOR);
 	if (!exportTitle) {
 		return {
-			filename: fallbackFilename,
+			filename: withSelections(fallbackFilename),
 			worksheetName: fallbackWorksheetName
 		};
 	}
 
 	return {
-		filename: exportTitle,
+		filename: withSelections(exportTitle),
 		worksheetName: exportTitle
 	};
 }

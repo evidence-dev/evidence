@@ -31,6 +31,10 @@ export class TextInputFilter extends Filter<string> {
 		return templateValues;
 	}
 
+	override get selectionLabel(): string | undefined {
+		return this.value?.trim() || undefined;
+	}
+
 	constructor(init: FilterInit<'text_input', TextInputAttributes>, deps: FilterDeps) {
 		const processedInitialValue = init.attributes.initial_value || undefined;
 

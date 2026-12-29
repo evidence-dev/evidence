@@ -35,6 +35,7 @@ import {
 	type SheetCell
 } from '../../../shims/excel/workbook';
 import { isSafeExternalUrl } from '../../common/transform-internal-link';
+import type { ComponentExportHandler } from '../../common/component-wrapper-context';
 import type { ColorScaleResult } from '../../common/color-scale-utils';
 import {
 	addRowspanInfo,
@@ -870,11 +871,12 @@ export function buildTableExcelExportHandler({
 	getSheet,
 	filename = 'table_data',
 	title
-}: BuildExportHandlerParams): () => Promise<void> {
-	return async () => {
+}: BuildExportHandlerParams): ComponentExportHandler {
+	return async ({ selections }) => {
 		const { filename: exportFilename, worksheetName } = getExcelExportNames({
 			title,
-			fallbackFilename: filename
+			fallbackFilename: filename,
+			selections
 		});
 		const font = getExcelExportFont();
 		try {

@@ -7,7 +7,11 @@
 	import { fade, scale } from 'svelte/transition';
 	import { Check, X, HelpCircle, Download, Loader, LoaderCircle } from 'lucide-svelte';
 	import type { UserComponentSchemaWithComponentWrapper } from '../types';
-	import { setComponentWrapperContext } from './component-wrapper-context';
+	import {
+		setComponentWrapperContext,
+		type ComponentExportHandler
+	} from './component-wrapper-context';
+	import { getPageFiltersContext } from '../../page-filters-context';
 	import type { Snippet } from 'svelte';
 	import { dev, browser } from '../../shims/env';
 	import { cn } from '../../shadcn/utils';
@@ -17,12 +21,19 @@
 	import { getPreviewViewportContext } from '../../preview-viewport.context.svelte';
 	import { getFlexConfig } from '../Renderer/getFlexConfig';
 	import { getQueryInfoContext } from '../../query-info-context.svelte';
-	import { downloadAsExcel, getExcelExportNames } from '../../shims/data-export';
+	import {
+		downloadAsExcel,
+		getExcelExportNames,
+		referencedInputIds,
+		selectionLabels
+	} from '../../shims/data-export';
+	import { getInlineQueriesContext } from './inline-queries';
 	import { getCardContext, setCardContext } from './card-context.svelte';
 	import { getComponentClickToSourceContext } from '../../component-click-to-source.context.svelte';
 	import { normalizeSourceFile, readCallSiteStamp } from './call-site-stamp';
 	import { sourceComponentId as sourceComponentIdOf } from './component-id';
 	import { getRepeatContext, repeatScopeKey } from '../tags/repeat/repeat-context';
+	import { getRepeatIterationChain } from '../tags/repeat/repeat-iteration-context';
 	import { getPrintModeContext } from '../../print-mode.context';
 	import { getShowErrorsContext } from '../../show-errors.context';
 	import {
@@ -66,7 +77,7 @@
 
 	// Show error overlays when the consuming app opts in via context
 	const showErrors = getShowErrorsContext();
-	let displayError = $derived(showErrors ? validationError?.error?.message ?? error : null);
+	let displayError = $derived(showErrors ? (validationError?.error?.message ?? error) : null);
 
 	// Determine if this component should use compact error behavior (hide children on error, show compact error badge)
 	const hasCompactErrorBehavior = $derived(
@@ -150,7 +161,7 @@
 		}
 	});
 
-	let customExportHandler = $state<(() => Promise<void>) | undefined>(undefined);
+	let customExportHandler = $state<ComponentExportHandler | undefined>(undefined);
 	let crossFilter = $state.raw<CrossFilterBinding | undefined>(undefined);
 
 	setComponentWrapperContext({
@@ -160,9 +171,10 @@
 		},
 		hasBlockingErrors: () =>
 			validationErrors?.some((err) => err.error.level !== 'warning') ?? false,
-		setCustomExportHandler: (handler: (() => Promise<void>) | undefined) => {
+		setCustomExportHandler: (handler: ComponentExportHandler | undefined) => {
 			customExportHandler = handler;
 		},
+		getExportSelections: () => exportSelections(),
 		setCrossFilter: (binding: CrossFilterBinding) => {
 			crossFilter = binding;
 		}
@@ -171,6 +183,23 @@
 	// Get query info context to access component query data
 	const queryInfoContext = getQueryInfoContext();
 	const repeatFilters = getRepeatContext()?.filters;
+	const pageFilters = getPageFiltersContext();
+	// Nested repeats share one `Filters`, so only the chain knows this copy's own iteration values.
+	const repeatChain = getRepeatIterationChain();
+	const inlineQueries = getInlineQueriesContext();
+
+	function exportSelections(): string[] {
+		const renderedOrder = Array.from(
+			document.querySelectorAll<HTMLElement>('[data-input-id]'),
+			(element) => element.dataset.inputId ?? ''
+		);
+		return selectionLabels(pageFilters, {
+			repeatValues: repeatChain.map(({ value }) => value),
+			renderedOrder,
+			inputIds: referencedInputIds(tag, inlineQueries),
+			title: queryInfo?.title
+		});
+	}
 	// Source-location-derived ID for deterministic matching between client and
 	// server, and to enable AI chat to match components by source position.
 	// Format: "[file::]line-character" from tag.location. Partials parse with
@@ -207,17 +236,22 @@
 	let downloadingData = $state(false);
 
 	// Function to download component data as Excel
+	// The filename names the current selections, so rows still loading for them can't be exported yet.
+	const dataReloading = $derived(queryInfo?.query.loading ?? false);
+
 	async function downloadComponentData() {
-		if (!browser) return;
+		if (!browser || dataReloading) return;
 
 		try {
 			downloadingData = true;
+			const selections = exportSelections();
 			if (customExportHandler) {
-				await customExportHandler();
+				await customExportHandler({ selections });
 			} else {
 				const exportNames = getExcelExportNames({
 					title: queryInfo?.title,
-					fallbackFilename: `${schema.render}_data`
+					fallbackFilename: `${schema.render}_data`,
+					selections
 				});
 
 				// default export behavior
@@ -503,6 +537,7 @@
 	data-render={schema.render}
 	data-component-id={sourceComponentId ?? undefined}
 	data-component-type={schema.render}
+	data-input-id={schema.category === 'input' && typeof props.id === 'string' ? props.id : undefined}
 	data-component-title={typeof props.title === 'string' && props.title ? props.title : undefined}
 	data-cross-filter={crossFilter?.active ? '' : undefined}
 	data-pdf-hidden={tag.attributes['data-pdf-hidden'] !== undefined ? '' : undefined}
@@ -687,9 +722,9 @@
 				<ContextMenuItem
 					onclick={downloadComponentData}
 					class="flex cursor-pointer items-center gap-2"
-					disabled={downloadingData}
+					disabled={downloadingData || dataReloading}
 				>
-					{#if downloadingData}
+					{#if downloadingData || dataReloading}
 						<Loader class="size-4 animate-spin" />
 					{:else}
 						<Download class="size-4" />

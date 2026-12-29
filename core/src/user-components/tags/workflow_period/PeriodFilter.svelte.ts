@@ -151,6 +151,10 @@ export class PeriodFilter extends Filter<PeriodValue> {
 		};
 	}
 
+	override get selectionLabel(): string | undefined {
+		return this.period.label;
+	}
+
 	constructor(
 		init: FilterInit<'workflow_period' | 'period_selector', PeriodAttributes>,
 		deps: FilterDeps

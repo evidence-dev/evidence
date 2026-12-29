@@ -768,7 +768,7 @@
 	const customExportHandler = $derived.by(() => {
 		if (!browser) return undefined;
 
-		return async () => {
+		return async ({ selections }: { selections: readonly string[] }) => {
 			const xColumn = xColumnName;
 			if (!xColumn) return;
 
@@ -777,7 +777,8 @@
 
 			const exportNames = getExcelExportNames({
 				title,
-				fallbackFilename: 'combo_chart_data'
+				fallbackFilename: 'combo_chart_data',
+				selections
 			});
 
 			await downloadAsExcel({

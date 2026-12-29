@@ -59,6 +59,11 @@ export class InputTabsFilter extends Filter<string> {
 		return templateValues;
 	}
 
+	override get selectionLabel(): string | undefined {
+		const { label } = this.templateValues;
+		return typeof label === 'string' && label ? label : undefined;
+	}
+
 	constructor(init: FilterInit<'input_tabs', InputTabsAttributes>, deps: FilterDeps) {
 		let processedInitialValue: string | undefined;
 

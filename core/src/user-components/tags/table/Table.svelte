@@ -95,7 +95,7 @@
 	type Props = UserComponentProps<typeof schema> & SQLProps;
 
 	// Setup query infrastructure
-	const { getComponentId, setError, setCustomExportHandler, setCrossFilter } =
+	const { getComponentId, setError, setCustomExportHandler, setCrossFilter, getExportSelections } =
 		getComponentWrapperContext();
 	const componentId = $derived(getComponentId());
 	const queryInfoContext = getQueryInfoContext();
@@ -811,10 +811,10 @@
 	let downloading = $state(false);
 
 	async function handleDownload() {
-		if (!customTableExportHandler) return;
+		if (!customTableExportHandler || loading) return;
 		downloading = true;
 		try {
-			await customTableExportHandler();
+			await customTableExportHandler({ selections: getExportSelections?.() ?? [] });
 		} finally {
 			downloading = false;
 		}
@@ -1510,7 +1510,7 @@
 		</div>
 		{#if !printing && hasData}
 			<div class="flex shrink-0 items-center">
-				<TableDownloadButton onclick={handleDownload} loading={downloading} />
+				<TableDownloadButton onclick={handleDownload} loading={downloading || loading} />
 				<TableFullscreenButton
 					onclick={inFullscreen ? closeFullscreen : openFullscreen}
 					expanded={inFullscreen}

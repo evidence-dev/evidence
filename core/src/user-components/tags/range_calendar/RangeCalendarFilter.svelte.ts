@@ -3,8 +3,13 @@ import { Filter, type FilterDeps, type FilterInit } from '../../../Filter.svelte
 import type { SqlDialect } from '../../../sql-dialect';
 import type { UserComponentProps } from '../../types';
 import type { schema } from './schema';
-import { processDateRange } from '../../common/date-options';
-import { resolveCustomRangeDefault, type CustomRangeRule } from '../../common/custom-ranges';
+import { PRESET_DEFINITIONS, presetLabel, processDateRange } from '../../common/date-options';
+import {
+	expandCustomRanges,
+	resolveCustomRangeDefault,
+	type CustomRangeRule
+} from '../../common/custom-ranges';
+import { getLabelLocale } from '../../../locale/label-locale';
 import { DEFAULT_PROJECT_SETTINGS } from '../../interfaces/project-settings';
 import { parseDateStringAsLocalMidnight } from '../../../utils/date-utils';
 
@@ -108,6 +113,21 @@ export class RangeCalendarFilter extends Filter<RangeCalendarValue> {
 			range: processed.range,
 			filter: processed.whereClause || 'true'
 		};
+	}
+
+	override get selectionLabel(): string | undefined {
+		const range = this.value?.range?.trim();
+		if (!range || range.toLowerCase() === 'all time') return undefined;
+		const locale = getLabelLocale(this.language);
+		const preset = PRESET_DEFINITIONS.find((p) => p.key === range.toLowerCase());
+		if (preset) return presetLabel(locale.t, preset);
+		const custom = expandCustomRanges(
+			this.attributes.custom_ranges as CustomRangeRule[] | undefined,
+			this.anchorDate,
+			this.projectSettings.first_day_of_week,
+			locale
+		).find((p) => p.key === range);
+		return custom?.label ?? range;
 	}
 
 	constructor(init: FilterInit<'range_calendar', RangeCalendarAttributes>, deps: FilterDeps) {

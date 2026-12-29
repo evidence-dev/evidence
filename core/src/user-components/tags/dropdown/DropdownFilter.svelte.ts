@@ -81,6 +81,11 @@ export class DropdownFilter extends Filter<string | string[]> {
 		return templateValues;
 	}
 
+	override get selectionLabel(): string | undefined {
+		const { label } = this.templateValues;
+		return typeof label === 'string' && label ? label : undefined;
+	}
+
 	constructor(init: FilterInit<'dropdown', DropdownAttributes>, deps: FilterDeps) {
 		const processedInitialValue = dropdownInitialValue(init.attributes);
 

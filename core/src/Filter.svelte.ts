@@ -193,6 +193,11 @@ export abstract class Filter<Value = any> {
 
 	abstract get templateValues(): Record<string, unknown>;
 
+	/** The selection as a viewer reads it (`Electronics`, `Jul 2026`), for download filenames; undefined when it has none. */
+	get selectionLabel(): string | undefined {
+		return undefined;
+	}
+
 	#defaultSources: ReadonlyArray<() => boolean> = $state.raw([]);
 
 	/** An input waits only on inputs created before it, so waits can never form a cycle. */

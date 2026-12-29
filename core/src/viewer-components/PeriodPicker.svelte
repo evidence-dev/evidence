@@ -20,5 +20,7 @@
 
 <!-- A page that places its own period_selector gets that one instead. -->
 {#if filter && !filter.attributes.placed}
-	<PeriodControl {filter} {readonly} class={className} />
+	<div class="contents" data-input-id={filter.id}>
+		<PeriodControl {filter} {readonly} class={className} />
+	</div>
 {/if}
