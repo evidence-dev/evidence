@@ -2179,6 +2179,10 @@
 		background: rgb(125 125 125 / 0.7);
 	}
 
+	.row-scroller::-webkit-scrollbar-corner {
+		background: transparent;
+	}
+
 	/* The table keeps its own place when rows above it turn out taller than expected (row-window). */
 	.row-scroller {
 		overflow-anchor: none;
