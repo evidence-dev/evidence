@@ -464,6 +464,11 @@ function generateExpectedDates(
 	explicitGrain?: DateGrain,
 	maxFillPoints: number = DEFAULT_MAX_FILL_POINTS
 ): (Date | string)[] | null {
+	// Hourly values need their time of day, which the date-only path below drops
+	if (isHourly(dateValues, explicitGrain)) {
+		return generateExpectedHours(dateValues, maxFillPoints);
+	}
+
 	// Determine if input is strings
 	const inputIsStrings = typeof dateValues[0] === 'string';
 
@@ -527,6 +532,80 @@ function generateExpectedDates(
 	// offset from driver-emitted midnight Dates on time-axis positioning,
 	// which is the accepted trade-off (see X_AXIS_SPEC.md, series fill).
 	return sequence.map((s) => new Date(s + 'T12:00:00Z'));
+}
+
+/**
+ * Reads a date value as milliseconds, down to the second.
+ * Strings keep their wall-clock time (any UTC offset is ignored), so this is timezone-agnostic.
+ */
+function toTimestamp(value: Date | string): number {
+	if (value instanceof Date) {
+		return value.getTime();
+	}
+	return Date.parse(`${extractDatePart(value)}T${value.substring(11, 19) || '00:00:00'}Z`);
+}
+
+/**
+ * Checks whether date values should be filled hour by hour.
+ * Date-only strings have no hours, so they are never hourly.
+ */
+function isHourly(dateValues: (Date | string)[], explicitGrain?: DateGrain): boolean {
+	if (!dateValues.some((d) => d instanceof Date || d.length > 10)) {
+		return false;
+	}
+	if (explicitGrain) {
+		return explicitGrain === 'hour';
+	}
+	const timestamps = dateValues.map(toTimestamp).sort((a, b) => a - b);
+	return inferDateGrain(timestamps.map((t) => new Date(t))) === 'hour';
+}
+
+/**
+ * Generates a complete hourly sequence between min and max.
+ * Existing values are returned as they are, so every row keeps its lookup key.
+ * Only hours without a value are generated, in the same format as the input.
+ *
+ * @returns Complete hourly sequence, or null if limits exceeded or a value can't be parsed
+ */
+function generateExpectedHours(
+	dateValues: (Date | string)[],
+	maxFillPoints: number
+): (Date | string)[] | null {
+	const existing = dateValues.map((value) => ({ value, time: toTimestamp(value) }));
+	if (existing.some(({ time }) => Number.isNaN(time))) {
+		return null;
+	}
+	existing.sort((a, b) => a.time - b.time);
+
+	const minTime = existing[0].time;
+	const maxTime = existing[existing.length - 1].time;
+	const estimatedCount = estimateFillCount(new Date(minTime), new Date(maxTime), 'hour');
+	if (estimatedCount - existing.length > maxFillPoints) {
+		return null;
+	}
+
+	// A string with a time shows the separator and suffix to use, e.g. "T" and ".000Z"
+	const example = dateValues.find((d): d is string => typeof d === 'string' && d.length > 10);
+
+	const sequence: (Date | string)[] = [];
+	let next = 0;
+	for (let time = minTime; time <= maxTime; time += GRAIN_TO_MS.hour) {
+		const hourEnd = time + GRAIN_TO_MS.hour;
+		if (existing[next].time >= hourEnd) {
+			const date = new Date(time);
+			const iso = date.toISOString();
+			sequence.push(
+				example ? iso.slice(0, 10) + example[10] + iso.slice(11, 19) + example.slice(19) : date
+			);
+			continue;
+		}
+		while (next < existing.length && existing[next].time < hourEnd) {
+			sequence.push(existing[next].value);
+			next++;
+		}
+	}
+
+	return sequence;
 }
 
 /**

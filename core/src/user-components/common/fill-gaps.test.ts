@@ -774,6 +774,194 @@ describe('fillGaps', () => {
 		});
 	});
 
+	describe('hourly data', () => {
+		const overMidnight = [
+			{ date: '2024-01-15 22:00:00', value: 10 },
+			{ date: '2024-01-15 23:00:00', value: 20 },
+			{ date: '2024-01-16 01:00:00', value: 40 },
+			{ date: '2024-01-16 02:00:00', value: 50 }
+		];
+
+		it.each([
+			{ handleMissing: 'zero' as const, dateGrain: 'hour' as const, filled: 0 },
+			{ handleMissing: 'zero' as const, dateGrain: undefined, filled: 0 },
+			{ handleMissing: 'gaps' as const, dateGrain: 'hour' as const, filled: null },
+			{ handleMissing: 'gaps' as const, dateGrain: undefined, filled: null }
+		])(
+			'should keep hourly rows and fill missing hours ($handleMissing, grain $dateGrain)',
+			({ handleMissing, dateGrain, filled }) => {
+				const result = fillGaps({
+					data: overMidnight,
+					xColumn: 'date',
+					yColumn: 'value',
+					handleMissing,
+					dateGrain,
+					xColumnType: 'date'
+				});
+
+				expect(result.map((r) => [r.date, r.value])).toEqual([
+					['2024-01-15 22:00:00', 10],
+					['2024-01-15 23:00:00', 20],
+					['2024-01-16 00:00:00', filled],
+					['2024-01-16 01:00:00', 40],
+					['2024-01-16 02:00:00', 50]
+				]);
+			}
+		);
+
+		it('should fill each series on the same hours', () => {
+			const data = [
+				{ date: '2024-01-15 09:00:00', value: 1, category: 'A' },
+				{ date: '2024-01-15 10:00:00', value: 2, category: 'B' },
+				{ date: '2024-01-15 12:00:00', value: 3, category: 'A' }
+			];
+
+			const result = fillGaps({
+				data,
+				xColumn: 'date',
+				yColumn: 'value',
+				seriesColumn: 'category',
+				handleMissing: 'zero',
+				dateGrain: 'hour',
+				xColumnType: 'date'
+			});
+
+			const valuesOf = (category: string) =>
+				result.filter((r) => r.category === category).map((r) => r.value);
+			expect(result).toHaveLength(8);
+			expect(valuesOf('A')).toEqual([1, 0, 0, 3]);
+			expect(valuesOf('B')).toEqual([0, 2, 0, 0]);
+		});
+
+		it('should fill hours for Date objects', () => {
+			const data = [
+				{ date: new Date('2024-01-15T09:00:00Z'), value: 10 },
+				{ date: new Date('2024-01-15T11:00:00Z'), value: 30 }
+			];
+
+			const result = fillGaps({
+				data,
+				xColumn: 'date',
+				yColumn: 'value',
+				handleMissing: 'zero',
+				dateGrain: 'hour',
+				xColumnType: 'date'
+			});
+
+			expect(result).toEqual([
+				{ date: new Date('2024-01-15T09:00:00Z'), value: 10 },
+				{ date: new Date('2024-01-15T10:00:00Z'), value: 0 },
+				{ date: new Date('2024-01-15T11:00:00Z'), value: 30 }
+			]);
+		});
+
+		it('should fill hours in the format of the data', () => {
+			const data = [
+				{ date: '2024-01-15T09:00:00.000Z', value: 10 },
+				{ date: '2024-01-15T11:00:00.000Z', value: 30 }
+			];
+
+			const result = fillGaps({
+				data,
+				xColumn: 'date',
+				yColumn: 'value',
+				handleMissing: 'zero',
+				dateGrain: 'hour',
+				xColumnType: 'date'
+			});
+
+			expect(result.map((r) => r.date)).toEqual([
+				'2024-01-15T09:00:00.000Z',
+				'2024-01-15T10:00:00.000Z',
+				'2024-01-15T11:00:00.000Z'
+			]);
+		});
+
+		it('should keep a midnight row that has no time', () => {
+			const data = [
+				{ date: '2024-01-15 23:00:00', value: 10 },
+				{ date: '2024-01-16', value: 20 },
+				{ date: '2024-01-16 02:00:00', value: 40 }
+			];
+
+			const result = fillGaps({
+				data,
+				xColumn: 'date',
+				yColumn: 'value',
+				handleMissing: 'zero',
+				dateGrain: 'hour',
+				xColumnType: 'date'
+			});
+
+			expect(result.map((r) => [r.date, r.value])).toEqual([
+				['2024-01-15 23:00:00', 10],
+				['2024-01-16', 20],
+				['2024-01-16 01:00:00', 0],
+				['2024-01-16 02:00:00', 40]
+			]);
+		});
+
+		it('should keep rows that are not on the hour', () => {
+			const data = [
+				{ date: '2024-01-15 09:00:00', value: 10 },
+				{ date: '2024-01-15 09:40:00', value: 20 },
+				{ date: '2024-01-15 11:15:00', value: 30 }
+			];
+
+			const result = fillGaps({
+				data,
+				xColumn: 'date',
+				yColumn: 'value',
+				handleMissing: 'zero',
+				dateGrain: 'hour',
+				xColumnType: 'date'
+			});
+
+			expect(result.map((r) => [r.date, r.value])).toEqual([
+				['2024-01-15 09:00:00', 10],
+				['2024-01-15 09:40:00', 20],
+				['2024-01-15 10:00:00', 0],
+				['2024-01-15 11:15:00', 30]
+			]);
+		});
+
+		it('should keep all rows when filling would exceed maxFillPoints', () => {
+			const data = [
+				{ date: '2024-01-15 09:00:00', value: 10 },
+				{ date: '2024-03-15 09:00:00', value: 20 }
+			];
+
+			const result = fillGaps({
+				data,
+				xColumn: 'date',
+				yColumn: 'value',
+				handleMissing: 'zero',
+				dateGrain: 'hour',
+				xColumnType: 'date'
+			});
+
+			expect(result).toEqual(data);
+		});
+
+		it('should step by day for date-only strings', () => {
+			const data = [
+				{ date: '2024-01-01', value: 10 },
+				{ date: '2024-01-03', value: 30 }
+			];
+
+			const result = fillGaps({
+				data,
+				xColumn: 'date',
+				yColumn: 'value',
+				handleMissing: 'zero',
+				dateGrain: 'hour',
+				xColumnType: 'date'
+			});
+
+			expect(result.map((r) => r.date)).toEqual(['2024-01-01', '2024-01-02', '2024-01-03']);
+		});
+	});
+
 	describe('date edge cases', () => {
 		it('should handle year rollover (December to January)', () => {
 			const data = [
