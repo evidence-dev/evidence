@@ -1223,17 +1223,18 @@
 														: null}
 
 													{#if logoDomain && row.render_type === 'cell_data' && logoLightUrl && logoDarkUrl}
+														<!-- Prose sets max-width:100% on images, which lets auto table layout shrink the logo and spill the nowrap label. -->
 														<img
 															src={logoLightUrl}
 															alt={String(logoDomain)}
 															style="height: {logoHeight}; width: auto;"
-															class="mr-1 inline-block -translate-y-[0.1em] align-middle dark:hidden"
+															class="mr-1 inline-block max-w-none -translate-y-[0.1em] align-middle dark:hidden"
 														/>
 														<img
 															src={logoDarkUrl}
 															alt={String(logoDomain)}
 															style="height: {logoHeight}; width: auto;"
-															class="mr-1 hidden -translate-y-[0.1em] align-middle dark:inline-block"
+															class="mr-1 hidden max-w-none -translate-y-[0.1em] align-middle dark:inline-block"
 														/>
 														{#if showLogoLabel}
 															<span class="align-middle">
