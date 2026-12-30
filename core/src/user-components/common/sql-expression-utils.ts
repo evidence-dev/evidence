@@ -8,6 +8,7 @@ import { generateSparklineId } from './build-sparklines';
 import formatTitle from '../formatTitle';
 import type { SqlDialect } from '../../sql-dialect';
 import { defaultDialect } from '../../sql-dialect';
+import { scanTopLevelClauses } from '../../sql-dialect/common';
 
 /**
  * Check if a column string already has an alias
@@ -785,6 +786,97 @@ export function resolveOrderByGrains(
 			resolved.slice(column.end);
 	}
 	return resolved;
+}
+
+/** Types every warehouse can sort by, less their digits. JSON or arrays, say, are errors in some. */
+const SORTABLE_TYPES = new Set(
+	[
+		'int integer tinyint smallint mediumint bigint hugeint byteint long short byte',
+		'uint uinteger utinyint usmallint ubigint uhugeint',
+		'float double real fixed number numeric decimal bignumeric bigdecimal bool boolean bit',
+		'char nchar varchar nvarchar character bpchar string fixedstring text enum',
+		'uuid uniqueidentifier date datetime datetimeoffset smalldatetime time timestamp'
+	].flatMap((names) => names.split(' '))
+);
+
+export function isSortableType(type: string, dialect: SqlDialect): boolean {
+	const name = type
+		.toLowerCase()
+		.replace(/\b(nullable|lowcardinality)\(/g, '')
+		.split(/[ ()_\d]/)[0];
+	return (
+		(SORTABLE_TYPES.has(name) || name.startsWith('timestamp')) &&
+		!dialect.unsortableTypes?.has(name)
+	);
+}
+
+/** Whether a query, or the one it only wraps, says what order its rows are in. */
+export function ordersItsRows(sql: string): boolean {
+	const start = sql.indexOf('(');
+	const end = sql.lastIndexOf(')');
+	const before = sql.slice(0, start).trim().toLowerCase().split(/\s+/).join(' ');
+	const alias = sql
+		.slice(end + 1)
+		.trim()
+		.replace(/^as\s+/i, '');
+	const isWrapper =
+		start >= 0 &&
+		end > start &&
+		(before === '' || before === 'select * from') &&
+		/^(\w*|"[^"]*"|`[^`]*`)$/.test(alias);
+	return isWrapper ? ordersItsRows(sql.slice(start + 1, end)) : scanTopLevelClauses(sql).hasOrderBy;
+}
+
+/**
+ * An ORDER BY for a query around the one it was written for, which only sees the columns that one
+ * returns. Undefined if a term isn't one of them.
+ */
+export function orderByResultColumns(
+	order: string,
+	configColumns: ProcessedColumnExpression[],
+	dialect: SqlDialect
+): string | undefined {
+	// Every column of a plain table is in its result
+	if (configColumns.length === 0) return order;
+	let resolved = order;
+	for (const { name, expression, start, end } of parseOrderByColumns(order).reverse()) {
+		const column = /^\d+$/.test(name)
+			? configColumns[Number(name) - 1]
+			: configColumns.find(
+					({ alias, sqlWithoutAlias }) => alias === name || sqlWithoutAlias === expression
+				);
+		if (!column) return undefined;
+		resolved = resolved.slice(0, start) + dialect.quoteAlias(column.alias) + resolved.slice(end);
+	}
+	return resolved;
+}
+
+export type TieBreakColumn = {
+	/** What an ORDER BY may call it. */
+	names: string[];
+	/** How to order by it, or undefined when it can't settle ties. */
+	sql?: string;
+};
+
+/**
+ * An ORDER BY without ties. Each page is its own query, and warehouses return tied rows in any
+ * order they like, so pages shown together could repeat some rows and skip others.
+ */
+export function orderWithoutTies(
+	order: string | undefined,
+	columns: TieBreakColumn[]
+): string | undefined {
+	const normalize = (name: string) => name.replace(/["`]/g, '').toLowerCase();
+	// SQL Server rejects a column that is ordered by twice, however it is written
+	const ordered = new Set(
+		parseOrderByColumns(order ?? '')
+			.flatMap(({ name }) => (/^\d+$/.test(name) && columns[Number(name) - 1]?.names) || [name])
+			.map((name) => normalize(name))
+	);
+	const tieBreak = columns
+		.filter(({ names }) => !names.some((name) => ordered.has(normalize(name))))
+		.map(({ sql }) => sql);
+	return [order, ...tieBreak].filter(Boolean).join(', ') || undefined;
 }
 
 /**

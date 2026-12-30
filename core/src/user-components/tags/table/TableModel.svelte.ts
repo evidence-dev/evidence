@@ -22,6 +22,8 @@ import {
 } from '../../../cross-filter/cross-filter-binding.svelte';
 import { isExactMatchColumn } from '../../../cross-filter/cross-filter-values';
 import { stableQueries } from '../../component-sql';
+import { RowChunks } from './row-chunks.svelte';
+import type { DataPoint } from '../../types';
 import {
 	tableSql,
 	resolveTableSqlInputs,
@@ -33,6 +35,9 @@ import {
 } from './sql';
 
 type TableAttributes = UserComponentProps<typeof schema>;
+
+/** Rows per request when a table that is too large to load whole scrolls instead of paging. */
+const SCROLL_CHUNK_ROWS = 500;
 
 type SerializedTableModel = {
 	page: number;
@@ -48,6 +53,9 @@ type TableModelGenerics = WithDefaults<{
 export class TableModel extends UserComponentModel<TableModelGenerics> {
 	readonly query: Query;
 
+	/** Rows loaded so far while scrolling a server-paged table. */
+	readonly rowChunks: RowChunks<DataPoint>;
+
 	/** Rows are the marks: clicking one selects its dimension values for the rest of the page. */
 	readonly crossFilter: CrossFilterBinding;
 
@@ -58,6 +66,13 @@ export class TableModel extends UserComponentModel<TableModelGenerics> {
 	pageSizeOverride: number | undefined = $state(undefined);
 
 	searchTerm: string = $state('');
+
+	/** Paper can't scroll, so a printed table keeps its pages. */
+	printing: boolean = $state(false);
+
+	readonly infiniteScroll: boolean = $derived(
+		Boolean(this.attributes.infinite_scroll) && !this.printing
+	);
 
 	/**
 	 * Cached column names from the first successful query result.
@@ -98,6 +113,15 @@ export class TableModel extends UserComponentModel<TableModelGenerics> {
 			init.serialized?.query
 		);
 
+		this.rowChunks = new RowChunks<DataPoint>({
+			firstRows: () => this.query.result?.rows as DataPoint[] | undefined,
+			count: () => this.query.currentCount,
+			identity: () => this.query.sql,
+			chunkSize: SCROLL_CHUNK_ROWS,
+			ready: () => this.query.resultIsCurrent,
+			fetch: (offset, options) => this.query.fetchPage(offset, options) as Promise<DataPoint[]>
+		});
+
 		$effect(() => {
 			const cols = this.query.result?.columns;
 			if (cols && cols.length > 0) {
@@ -125,8 +149,9 @@ export class TableModel extends UserComponentModel<TableModelGenerics> {
 
 	readonly sqlState: TableSqlState = $derived.by(() => ({
 		order: this.order,
-		page: this.page,
-		pageSizeOverride: this.pageSizeOverride,
+		page: this.infiniteScroll ? 0 : this.page,
+		pageSizeOverride: this.infiniteScroll ? SCROLL_CHUNK_ROWS : this.pageSizeOverride,
+		stablePages: this.infiniteScroll,
 		searchTerm: this.searchTerm,
 		serverSidePaginated: this.serverSidePaginated,
 		resultColumnNames: this._cachedResultColumnNames

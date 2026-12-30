@@ -863,12 +863,15 @@ export function buildTableExcelSheet(
 
 interface BuildExportHandlerParams {
 	getSheet: (font: ExcelFont) => ExcelSheet;
+	/** Said once the file is there, when it doesn't hold the whole table. */
+	getNotice?: () => string | undefined;
 	filename?: string;
 	title?: string;
 }
 
 export function buildTableExcelExportHandler({
 	getSheet,
+	getNotice,
 	filename = 'table_data',
 	title
 }: BuildExportHandlerParams): ComponentExportHandler {
@@ -886,6 +889,8 @@ export function buildTableExcelExportHandler({
 				sheet: getSheet(font),
 				font
 			});
+			const notice = getNotice?.();
+			if (notice) toast.info(notice);
 		} catch (error) {
 			logger.error(error, 'Error exporting table to Excel');
 			toast.error("Couldn't export the table", {

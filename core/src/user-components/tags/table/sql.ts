@@ -45,6 +45,8 @@ export type TableSqlState = {
 	order: string | undefined;
 	page: number;
 	pageSizeOverride: number | undefined;
+	/** Pages are shown together (infinite scroll), so their order must be fully decided. */
+	stablePages: boolean;
 	searchTerm: string;
 	/**
 	 * Fed back from the table's own query result: whether rows are paged on the
@@ -524,6 +526,7 @@ export const tableSql: ComponentSql<TableSqlProps, TableSqlState, SQLQueryConfig
 					offset: state.serverSidePaginated
 						? state.page * (state.pageSizeOverride ?? props.page_size)
 						: undefined,
+					stablePages: state.stablePages,
 					subtotals: props.subtotals,
 					search:
 						props.search &&
@@ -543,6 +546,7 @@ export const tableSql: ComponentSql<TableSqlProps, TableSqlState, SQLQueryConfig
 		order: undefined,
 		page: 0,
 		pageSizeOverride: undefined,
+		stablePages: false,
 		searchTerm: '',
 		serverSidePaginated: false,
 		resultColumnNames: []

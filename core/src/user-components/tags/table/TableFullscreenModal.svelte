@@ -15,6 +15,8 @@
 		info?: string;
 		info_link?: string;
 		info_link_title?: string;
+		/** The table scrolls by itself: give it the height that's left instead of scrolling around it. */
+		fill?: boolean;
 		children: Snippet;
 	};
 
@@ -26,6 +28,7 @@
 		info,
 		info_link,
 		info_link_title,
+		fill = false,
 		children
 	}: Props = $props();
 
@@ -63,7 +66,7 @@
 			<!-- Reserve header space so the close button's focus ring doesn't overlap the table -->
 			<div class="mb-2 h-5" aria-hidden="true"></div>
 		{/if}
-		<div class="flex-1 overflow-auto">
+		<div class={fill ? 'flex min-h-0 flex-1 flex-col' : 'flex-1 overflow-auto'}>
 			{@render children()}
 		</div>
 	</Dialog.Content>

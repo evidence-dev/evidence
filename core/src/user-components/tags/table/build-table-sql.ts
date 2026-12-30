@@ -21,6 +21,8 @@ export interface TableSQLAttrs extends BaseSQLAttrs {
 	unifiedColumns: UnifiedColumnDefinition[];
 	page_size?: number;
 	offset?: number;
+	/** Pages are shown together, so they must not repeat or skip rows that tie on `order`. */
+	stablePages?: boolean;
 	subtotals?: boolean;
 	search?: { term?: string; columns?: string[] };
 	dialect?: SqlDialect;
@@ -129,6 +131,7 @@ export function buildTableSQLConfig(attrs: TableSQLAttrs): SQLQueryConfig {
 		page_size: attrs.page_size,
 		offset: attrs.offset,
 		subtotals: needsSubtotals,
+		stablePages: attrs.stablePages,
 		search: searchActive
 			? { term: attrs.search!.term!.trim(), columns: attrs.search!.columns }
 			: undefined,

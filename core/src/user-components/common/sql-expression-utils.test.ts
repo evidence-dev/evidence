@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest';
 import {
 	parseOrderByColumns,
 	resolveOrderByGrains,
+	orderWithoutTies,
+	isSortableType,
 	isColumnInSelect,
 	extractColumnAlias,
 	hasAgg,
@@ -16,7 +18,9 @@ import {
 	BigQueryDialect,
 	ClickHouseDialect,
 	MotherDuckDialect,
-	SnowflakeDialect
+	PostgresDialect,
+	SnowflakeDialect,
+	SqlServerDialect
 } from '../../sql-dialect';
 
 describe('parseOrderByColumns', () => {
@@ -747,9 +751,9 @@ describe('processColumnExpression', () => {
 		});
 
 		it('folds into every -If aggregate of a compound expression (ClickHouse)', () => {
-			expect(applyAggregateFilter("sumIf(a, s = 'x') / nullif(sumIf(b, s = 'y'), 0)", cond, ch)).toBe(
-				`sumIf(a, (s = 'x') AND (${cond})) / nullif(sumIf(b, (s = 'y') AND (${cond})), 0)`
-			);
+			expect(
+				applyAggregateFilter("sumIf(a, s = 'x') / nullif(sumIf(b, s = 'y'), 0)", cond, ch)
+			).toBe(`sumIf(a, (s = 'x') AND (${cond})) / nullif(sumIf(b, (s = 'y') AND (${cond})), 0)`);
 		});
 
 		it('folds into the single argument of countIf (ClickHouse)', () => {
@@ -852,5 +856,73 @@ describe('processColumnExpression', () => {
 		expect(result.sqlWithoutAlias).toMatchInlineSnapshot(
 			`"sum(CASE WHEN order_date >= TO_DATE('2026-04-21') AND order_date <= TO_DATE('2026-04-27') THEN cp1 END) / nullif(sum(CASE WHEN order_date >= TO_DATE('2026-04-21') AND order_date <= TO_DATE('2026-04-27') THEN revenue END), 0)"`
 		);
+	});
+});
+
+describe('orderWithoutTies', () => {
+	const columns = [
+		{ names: ['region'], sql: '"region"' },
+		{ names: ['order_date__month', 'date_trunc(order_date)'], sql: '"order_date__month"' },
+		{ names: ['sum_amount', 'sum(amount)'] }
+	];
+
+	it('adds the columns that settle ties after the order', () => {
+		expect(orderWithoutTies('sum_amount desc', columns)).toBe(
+			'sum_amount desc, "region", "order_date__month"'
+		);
+		expect(orderWithoutTies(undefined, columns)).toBe('"region", "order_date__month"');
+	});
+
+	// SQL Server error 169: "A column has been specified more than once in the order by list"
+	it.each([
+		['region desc', 'region desc, "order_date__month"'],
+		['Region desc', 'Region desc, "order_date__month"'],
+		['"region" desc', '"region" desc, "order_date__month"'],
+		['1 desc', '1 desc, "order_date__month"'],
+		['date_trunc(order_date)', 'date_trunc(order_date), "region"']
+	])('does not order by a column twice: %s', (order, expected) => {
+		expect(orderWithoutTies(order, columns)).toBe(expected);
+	});
+
+	it('keeps an order that nothing can be added to', () => {
+		expect(orderWithoutTies('a', [{ names: ['a'] }, { names: ['b'] }])).toBe('a');
+		expect(orderWithoutTies(undefined, [])).toBeUndefined();
+	});
+});
+
+describe('isSortableType', () => {
+	const clickhouse = new ClickHouseDialect();
+
+	it.each([
+		'String',
+		'LowCardinality(Nullable(String))',
+		"Nullable(DateTime64(3, 'UTC'))",
+		"Enum8('a' = 1)",
+		'UInt64',
+		'NUMBER(38,0)',
+		'DOUBLE PRECISION',
+		'timestamp(3) with time zone',
+		'BIGNUMERIC',
+		'TEXT'
+	])('accepts %s', (type) => {
+		expect(isSortableType(type, clickhouse)).toBe(true);
+	});
+
+	it.each([
+		'Array(String)',
+		'ARRAY<STRING>',
+		'VARCHAR[]',
+		'JSON',
+		'STRUCT<a INT64>',
+		'GEOGRAPHY',
+		'Map(String, Int64)',
+		'xml',
+		''
+	])('leaves out %s', (type) => {
+		expect(isSortableType(type, new PostgresDialect())).toBe(false);
+	});
+
+	it("knows SQL Server can't sort its TEXT type", () => {
+		expect(isSortableType('TEXT', new SqlServerDialect())).toBe(false);
 	});
 });

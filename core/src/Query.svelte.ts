@@ -1,4 +1,4 @@
-import type { AnyRowType, QueryResult } from './user-components/interfaces/query-service';
+import type { AnyRowType, Column, QueryResult } from './user-components/interfaces/query-service';
 import type { Connection } from './connection';
 import type { SQLQueryConfig } from './user-components/common/sql-options';
 import {
@@ -12,6 +12,12 @@ import {
 	resolveTableExpressionName,
 	waitsOnInputDefault
 } from './user-components/common/sql-options';
+import {
+	isSortableType,
+	ordersItsRows,
+	orderWithoutTies,
+	resolveOrderByGrains
+} from './user-components/common/sql-expression-utils';
 import type { Filters } from './Filters.svelte';
 import { extract, resource, type MaybeGetter, type ResourceReturn } from 'runed';
 import { rawResource } from './rawResource.svelte';
@@ -93,6 +99,9 @@ export type SerializedQuery<RowType extends AnyRowType = AnyRowType> = {
 	count?: Query<RowType>['countResource']['current'];
 	maxDate?: Query<RowType>['maxDateResource']['current'];
 };
+
+/** What a plain table turned out to contain: `source` is what it reads, whatever its filters and order. */
+type PlainColumns = { source: string; columns: Column[] };
 
 type QueryDebugInfo =
 	| { checkType: 'none'; finalDecision?: 'client' | 'server' }
@@ -280,14 +289,19 @@ export class Query<RowType extends AnyRowType = AnyRowType> {
 		);
 
 		this.countResource = resource(
-			[() => this.countQuery, () => this.rowLimitExceeded],
-			async ([countQuery, rowLimitExceeded], [lastCountQuery], { signal, data: lastData }) => {
+			[
+				() => this.countQuery,
+				() => this.rowLimitExceeded,
+				() => (this.showsPagesTogether ? this._refreshCounter : 0)
+			],
+			async ([countQuery, rowLimitExceeded, refreshCount], _, { signal, data: lastData }) => {
 				if (this._destroyed) return lastData;
 
 				if (!countQuery) return undefined;
 
 				// Skip count query if limit not exceeded (we have all the data)
 				if (!rowLimitExceeded) {
+					this.counted = undefined; // so that a longer result of the same query is counted
 					// Return the actual row count from the data we fetched
 					return this.dataResource.current?.result?.rows?.length;
 				}
@@ -308,27 +322,36 @@ export class Query<RowType extends AnyRowType = AnyRowType> {
 				// 1. Explicitly requested (count: true), OR
 				// 2. Row limit exceeded in pagination mode (need count for "Page X of Y" UI)
 				const needsCount = count || (rowLimitExceeded && exceedRowLimitBehavior === 'paginate');
-				const hasRunCount = typeof this.countResource.current !== 'undefined';
-				const countQueryChanged = countQuery !== lastCountQuery;
-				const shouldRunCountNow = !hasRunCount || countQueryChanged;
-				if (!needsCount || !shouldRunCountNow) return this.countResource.current;
+				// The current count can be that of other rows, such as those of a search that was cleared
+				const isSameQuery = this.counted?.sql === countQuery;
+				const isRefresh = isSameQuery && this.counted?.refreshCount !== refreshCount;
+				if (!needsCount || (isSameQuery && !isRefresh)) return this.countResource.current;
 
-				const result = await this.deps.connection.query<{ total_count: number }>(countQuery, {
-					signal,
-					noCache: this.options.noCache
-				});
+				const result = await this.deps.connection
+					.query<{ total_count: number }>(countQuery, {
+						signal,
+						noCache: this.options.noCache || isRefresh
+					})
+					.catch((error) => ({ rows: [], error: String(error) }));
 
 				if (signal.aborted || this._destroyed) {
 					return lastData;
 				}
+				if (result.error) {
+					logger.error({ err: result.error }, '[Query] Failed to count rows');
+					return isSameQuery ? this.countResource.current : undefined;
+				}
 
-				return result.rows[0]?.total_count;
+				const total = result.rows[0]?.total_count;
+				this.counted = { sql: countQuery, refreshCount, total };
+				return total;
 			},
 			{ debounce, lazy: serialized?.count !== undefined }
 		);
 
 		if (serialized?.count) {
 			this.countResource.mutate(serialized.count);
+			this.counted = { total: serialized.count };
 		}
 
 		if (serialized?.maxDate) {
@@ -515,14 +538,41 @@ export class Query<RowType extends AnyRowType = AnyRowType> {
 					// Check for non-pivot queries (fetch data directly with LIMIT 2001)
 					else if (
 						nonPivotCheckQuery &&
-						(!hasCheckedRowLimit || nonPivotCheckQueryChanged || isRefresh)
+						(!hasCheckedRowLimit ||
+							(nonPivotCheckQueryChanged && lastData?.sql !== nonPivotCheckQuery) ||
+							isRefresh)
 					) {
-						const result = await this.deps.connection.query<RowType>(nonPivotCheckQuery, {
-							signal,
-							noCache: this.options.noCache || isRefresh
-						});
+						const source = this.plainSource;
+						const order = typeof this.query === 'object' ? this.query.order : undefined;
+						const fetchFirstRows = (sql: string) =>
+							this.deps.connection.query<RowType>(sql, {
+								signal,
+								noCache: this.options.noCache || isRefresh
+							});
+						let checkSql = nonPivotCheckQuery;
+						let result = await fetchFirstRows(checkSql);
 						if (signal.aborted || this._destroyed) {
 							return lastData;
+						}
+						let plainColumns = this.plainColumns;
+						const unsortedSql = result.error && plainColumns && this.firstRowsQuery(order);
+						if (unsortedSql && unsortedSql !== checkSql) {
+							// Settling ties can be more than the warehouse manages: do without
+							plainColumns = undefined;
+							checkSql = unsortedSql;
+							result = await fetchFirstRows(checkSql);
+							if (signal.aborted || this._destroyed) return lastData;
+						} else if (source && result.rows.length > NON_PIVOT_ROW_LIMIT) {
+							// Now that the columns are known, so is the order of the pages: start with the
+							// first rows in that order, or keep these if they can't be sorted
+							plainColumns = { source, columns: result.columns };
+							const sortedSql = this.firstRowsQuery(this.orderOfPages(plainColumns));
+							if (sortedSql && sortedSql !== checkSql) {
+								const sorted = await fetchFirstRows(sortedSql).catch(() => undefined);
+								if (signal.aborted || this._destroyed) return lastData;
+								if (!sorted || sorted.error) plainColumns = undefined;
+								else [checkSql, result] = [sortedSql, sorted];
+							}
 						}
 
 						// If we got < 2001 rows, we have all the data
@@ -530,10 +580,11 @@ export class Query<RowType extends AnyRowType = AnyRowType> {
 							rowLimitExceeded = false;
 							// Return the data immediately, no need for separate data query
 							return {
-								sql: nonPivotCheckQuery,
+								sql: checkSql,
 								result,
 								rowLimitExceeded: false,
 								columnLimitExceeded: false,
+								plainColumns,
 								debug: {
 									checkType: 'non-pivot',
 									rowsReturned: result.rows.length,
@@ -556,10 +607,11 @@ export class Query<RowType extends AnyRowType = AnyRowType> {
 
 							// Return first page immediately - no need for separate paginated query!
 							return {
-								sql: nonPivotCheckQuery,
+								sql: checkSql,
 								result: firstPageResult,
 								rowLimitExceeded: true,
 								columnLimitExceeded: false,
+								plainColumns,
 								debug: {
 									checkType: 'non-pivot',
 									rowsReturned: result.rows.length,
@@ -667,6 +719,7 @@ export class Query<RowType extends AnyRowType = AnyRowType> {
 					result,
 					rowLimitExceeded: rowLimitExceeded ?? false,
 					columnLimitExceeded: false,
+					plainColumns: this.plainColumns,
 					debug: debugInfo
 				};
 			},
@@ -683,9 +736,13 @@ export class Query<RowType extends AnyRowType = AnyRowType> {
 		result: QueryResult<RowType>;
 		rowLimitExceeded: boolean;
 		columnLimitExceeded: boolean;
+		plainColumns?: PlainColumns;
 		debug?: QueryDebugInfo;
 	}>;
 	private readonly countResource: ResourceReturn<number | undefined>;
+	/** The latest count and the SQL it belongs to, which is not known of a restored one. */
+	private counted: { sql?: string; refreshCount?: number; total: number | undefined } | undefined =
+		$state.raw();
 	private readonly maxDateResource: ResourceReturn<string | undefined>;
 
 	private readonly projectSettings = $derived.by(() =>
@@ -715,6 +772,12 @@ export class Query<RowType extends AnyRowType = AnyRowType> {
 
 	get count() {
 		return this.countResource?.current;
+	}
+
+	/** Like `count`, but undefined while that is still the count of an earlier version of the query. */
+	get currentCount(): number | undefined {
+		const isCurrent = !this.counted?.sql || this.counted.sql === this.countQuery;
+		return isCurrent ? this.counted?.total : undefined;
 	}
 
 	get sql() {
@@ -1019,9 +1082,77 @@ export class Query<RowType extends AnyRowType = AnyRowType> {
 		return checkSql;
 	});
 
+	/**
+	 * The columns of a plain table (`SELECT *`) that is too large to load whole, and the source they
+	 * came from: a source that was edited since may no longer have them.
+	 */
+	private get plainColumns(): PlainColumns | undefined {
+		return this.dataResource.current?.plainColumns;
+	}
+
+	private readonly showsPagesTogether: boolean = $derived.by(() =>
+		Boolean(typeof this.query === 'object' && this.query.stablePages)
+	);
+
+	/** What a plain table reads, whatever its filters and order. */
+	private readonly plainSource: string | undefined = $derived.by(() => {
+		if (!this.query || typeof this.query === 'string') return undefined;
+		const { tableExpressionName, tableExpressionIsSql, columns, stablePages } = this.query;
+		if (!stablePages || columns.length > 0) return undefined;
+		return generateSQLQuery(
+			{ tableExpressionName, tableExpressionIsSql, columns: [] },
+			this.deps.filterContexts,
+			this.deps.inlineQueries,
+			this.anchorDate,
+			this.projectSettings.first_day_of_week,
+			this.deps.connection.dialect
+		).sql;
+	});
+
+	private readonly pageOrder: string | undefined = $derived.by(() =>
+		this.orderOfPages(this.plainColumns)
+	);
+
+	private orderOfPages(plainColumns: PlainColumns | undefined): string | undefined {
+		if (!this.query || typeof this.query === 'string') return undefined;
+		const { order, columns, stablePages } = this.query;
+		if (!stablePages) return order;
+		const { dialect } = this.deps.connection;
+
+		if (columns.length > 0) {
+			// Grouped rows are unique by what they are grouped by
+			return orderWithoutTies(
+				order && resolveOrderByGrains(order, columns, dialect),
+				columns.map(({ alias, sqlWithoutAlias, hasAgg }) => ({
+					names: [alias, sqlWithoutAlias],
+					sql: hasAgg ? undefined : dialect.quoteAlias(alias)
+				}))
+			);
+		}
+		if (!plainColumns || plainColumns.source !== this.plainSource) return order;
+		// Without an order, a plain table keeps the one its source query may have
+		if (!order && ordersItsRows(plainColumns.source)) return undefined;
+		const names = plainColumns.columns.map(({ name }) => name.toLowerCase());
+		return orderWithoutTies(
+			order,
+			plainColumns.columns.map(({ name, clickhouseType }, index) => {
+				const isAmbiguous = names.indexOf(names[index]) !== names.lastIndexOf(names[index]);
+				const settlesTies = !isAmbiguous && isSortableType(clickhouseType ?? '', dialect);
+				return {
+					names: [name],
+					sql: settlesTies ? dialect.quoteAlias(name) : undefined
+				};
+			})
+		);
+	}
+
 	// For non-pivot queries, fetch data with LIMIT 2001 to check if client-side pagination is possible
 	// Memoized via $derived for the same reason as `dataQuery` above.
-	readonly nonPivotCheckQuery: string | undefined = $derived.by(() => {
+	readonly nonPivotCheckQuery: string | undefined = $derived.by(() =>
+		this.firstRowsQuery(this.pageOrder)
+	);
+
+	private firstRowsQuery(order: string | undefined): string | undefined {
 		if (!this.query || typeof this.query === 'string') return undefined;
 
 		// Only use this check for queries without dimensions/measures/pivots
@@ -1034,6 +1165,7 @@ export class Query<RowType extends AnyRowType = AnyRowType> {
 		const { sql, error, pending } = generateSQLQuery(
 			{
 				...this.query,
+				order,
 				offset: undefined,
 				page_size: undefined,
 				limit: NON_PIVOT_ROW_LIMIT + 1
@@ -1053,17 +1185,22 @@ export class Query<RowType extends AnyRowType = AnyRowType> {
 		}
 
 		return sql;
-	});
+	}
 
 	// Memoized via $derived for the same reason as `dataQuery` above.
-	readonly paginationForcedQuery: string | undefined = $derived.by(() => {
+	readonly paginationForcedQuery: string | undefined = $derived.by(() =>
+		this.pageQuery((typeof this.query === 'object' && this.query.offset) || 0)
+	);
+
+	private pageQuery(offset: number): string | undefined {
 		if (!this.query || typeof this.query === 'string') return undefined;
 
 		const { sql, pending } = generateSQLQuery(
 			{
 				...this.query,
 				page_size: this.query.page_size ?? 10,
-				offset: this.query.offset ?? 0,
+				offset,
+				order: this.pageOrder,
 				subtotals: false
 			},
 			this.deps.filterContexts,
@@ -1073,7 +1210,25 @@ export class Query<RowType extends AnyRowType = AnyRowType> {
 			this.deps.connection.dialect
 		);
 		return pending ? undefined : sql;
-	});
+	}
+
+	/**
+	 * Fetch the page of rows that starts at `offset` without replacing `result`, for a component
+	 * that shows several pages at once. Only meaningful while `paginationForced`.
+	 */
+	async fetchPage(
+		offset: number,
+		{ signal, noCache = false }: { signal: AbortSignal; noCache?: boolean }
+	): Promise<RowType[]> {
+		const sql = this.pageQuery(offset);
+		if (!sql) return [];
+		const result = await this.deps.connection.query<RowType>(sql, {
+			signal,
+			noCache: this.options.noCache || noCache
+		});
+		if (result.error) throw new Error(result.error);
+		return result.rows;
+	}
 
 	// Memoized via $derived for the same reason as `dataQuery` above.
 	readonly samplingCheckQuery: string | undefined = $derived.by(() => {
@@ -1112,7 +1267,9 @@ export class Query<RowType extends AnyRowType = AnyRowType> {
 			{
 				...this.query,
 				offset: undefined,
-				page_size: undefined
+				page_size: undefined,
+				// Pages come without subtotals and totals (see pageQuery)
+				subtotals: false
 			},
 			this.deps.filterContexts,
 			this.deps.inlineQueries,

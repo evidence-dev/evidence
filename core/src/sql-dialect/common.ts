@@ -262,6 +262,8 @@ export interface SqlDialect {
 	utcTimestampLiteral?(wallClock: string): string;
 	/** `expr` read as the wall clock of its own offset, to compare with a `wall` value. */
 	wallClockExpr?(expr: string): string;
+	/** Types (lower case) that can't be sorted here, though most warehouses can sort them. */
+	readonly unsortableTypes?: ReadonlySet<string>;
 	nullSafeEqual(a: string, b: string): string;
 	iff(cond: string, a: string, b: string): string;
 	/**
