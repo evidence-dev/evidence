@@ -494,7 +494,9 @@ Alignment holds because both systems anchor to the raw data's timestamps:
   ECharts positions the bar on the identical instant.
 - `fillGaps` does pure `YYYY-MM-DD` string arithmetic and emits strings, so
   its synthetic rows parse identically.
-- **Deliberate noon-UTC hack**: when raw data arrives as `Date` objects,
+- Hourly values are the exception: `fillGaps` steps by hour and emits the
+  missing hours in the format of the raw values, wall-clock digits unchanged.
+- **Deliberate noon-UTC hack** (not for hourly): when raw data arrives as `Date` objects,
   `fillGaps` emits synthetic dates at _noon UTC_ (`T12:00:00Z`), not midnight.
   Noon is equidistant from both midnights, so the calendar date survives
   formatting in any viewer timezone (UTC±12) — midnight-anchored synthetic
