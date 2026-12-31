@@ -2,6 +2,14 @@ import type { SeriesOption } from 'echarts';
 
 type DataPoint = (string | number | Date | undefined)[];
 
+// tooltip_fields wraps tuples in an ECharts data item. Gap fillers have no source value.
+function stackPointValue(item: unknown): DataPoint | undefined {
+	if (Array.isArray(item)) return item;
+	if (!item || typeof item !== 'object' || !('value' in item)) return;
+	if ('isMissing' in item && item.isMissing) return;
+	return Array.isArray(item.value) ? item.value : undefined;
+}
+
 /**
  * Symbol to store original values on series config for tooltip access
  */
@@ -32,11 +40,12 @@ export function transformToPercentageStack(
 	const totals = new Map<string, number>();
 
 	for (const series of seriesConfigs) {
-		const data = series.data as DataPoint[] | undefined;
+		const data = series.data as unknown[] | undefined;
 		if (!data) continue;
 
-		for (const point of data) {
-			if (!Array.isArray(point)) continue;
+		for (const item of data) {
+			const point = stackPointValue(item);
+			if (!point) continue;
 			const xValue = String(point[0]);
 			const yValue = typeof point[1] === 'number' ? point[1] : 0;
 			totals.set(xValue, (totals.get(xValue) ?? 0) + yValue);
@@ -45,14 +54,15 @@ export function transformToPercentageStack(
 
 	// Step 2: Transform each series' data to percentages
 	return seriesConfigs.map((series) => {
-		const data = series.data as DataPoint[] | undefined;
+		const data = series.data as unknown[] | undefined;
 		if (!data) return series as PercentageSeriesOption;
 
 		// Store original values for tooltip display
 		const originalValues = new Map<string, number>();
 
-		const transformedData = data.map((point) => {
-			if (!Array.isArray(point)) return point;
+		const transformedData = data.map((item) => {
+			const point = stackPointValue(item);
+			if (!point) return item;
 
 			const xValue = String(point[0]);
 			const yValue = typeof point[1] === 'number' ? point[1] : 0;
@@ -67,7 +77,8 @@ export function transformToPercentageStack(
 			const percentage = total > 0 ? yValue / total : 0;
 
 			// Return new point with percentage value, preserving other elements (like size)
-			return [point[0], percentage, ...point.slice(2)];
+			const value = [point[0], percentage, ...point.slice(2)];
+			return Array.isArray(item) ? value : { ...(item as object), value };
 		});
 
 		return {
@@ -92,4 +103,10 @@ export function getOriginalValue(
 	const originalValues = (series as PercentageSeriesOption)[ORIGINAL_VALUES_KEY];
 	if (!originalValues) return undefined;
 	return originalValues.get(String(xValue));
+}
+
+export function originalAtDataIndex(series: PercentageSeriesOption, dataIndex: number) {
+	if (!Array.isArray(series.data)) return;
+	const xValue = stackPointValue(series.data[dataIndex])?.[0];
+	return xValue === undefined ? undefined : getOriginalValue(series, xValue);
 }

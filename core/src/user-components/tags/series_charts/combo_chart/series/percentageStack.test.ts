@@ -1,10 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { SeriesOption } from 'echarts';
-import {
-	transformToPercentageStack,
-	getOriginalValue,
-	type PercentageSeriesOption
-} from './percentageStack';
+import { originalAtDataIndex, transformToPercentageStack } from './percentageStack';
 
 // 3 series across 3 x-categories, with off-diagonal values that differ from the
 // diagonal so a series-index vs data-index mix-up resolves a visibly wrong value.
@@ -44,6 +40,39 @@ describe('transformToPercentageStack', () => {
 		}
 	});
 
+	it('normalizes points with tooltip_fields and preserves their extras and original values', () => {
+		const first = { value: ['AUH', 20, 5], extras: { orders: 7 } };
+		const second = { value: ['AUH', 80, 6], extras: { orders: 9 } };
+		const out = transformToPercentageStack([
+			{ type: 'bar', data: [first] },
+			{ type: 'bar', data: [second] }
+		]);
+
+		expect(out[0].data).toEqual([{ ...first, value: ['AUH', 0.2, 5] }]);
+		expect(out[1].data).toEqual([{ ...second, value: ['AUH', 0.8, 6] }]);
+		expect(out.map((s) => originalAtDataIndex(s, 0))).toEqual([20, 80]);
+		expect(first.value[1]).toBe(20);
+	});
+
+	it('combines tuples and wrapped points without counting missing bars', () => {
+		const missing = { value: ['BFH', 0], isMissing: true };
+		const wrapped = { value: ['AUH', 30], extras: { orders: 3 } };
+		const out = transformToPercentageStack([
+			series([
+				['AUH', 10],
+				['BFH', 5]
+			]),
+			{ type: 'bar', data: [wrapped, missing] }
+		]);
+
+		expect(out[0].data).toEqual([
+			['AUH', 0.25],
+			['BFH', 1]
+		]);
+		expect(out[1].data).toEqual([{ ...wrapped, value: ['AUH', 0.75] }, missing]);
+		expect(originalAtDataIndex(out[1], 1)).toBeUndefined();
+	});
+
 	it('preserves the x-value and trailing point elements (e.g. size) through the transform', () => {
 		const withSize: SeriesOption = { type: 'bar', data: [['AUH', 10, 5]] };
 		const out = transformToPercentageStack([withSize]);
@@ -58,14 +87,6 @@ describe('transformToPercentageStack', () => {
 // ComboChart.svelte passing p.dataIndex — is covered by manual/E2E verification.
 describe('getOriginalValue — the tooltip parenthetical lookup', () => {
 	const out = transformToPercentageStack(fixture);
-
-	// This reproduces exactly what the tooltip value formatter does:
-	// look up the hovered category's x-value via the data index, then fetch
-	// THAT series' original (un-normalized) value for that x.
-	const originalAtDataIndex = (s: PercentageSeriesOption, dataIndex: number) => {
-		const xValue = (s.data as unknown[][])[dataIndex][0] as string;
-		return getOriginalValue(s, xValue);
-	};
 
 	it('returns the hovered column value for each series (indexed by data-index)', () => {
 		// Hover BFH (data-index 1): each series shows its own BFH value.
