@@ -674,6 +674,22 @@ describe('formatValue', () => {
 			expect(formatValue(4_000, 'num')).toBe('4k');
 		});
 
+		it('scales a negative range by its magnitude, the same as its mirror image', () => {
+			// A column whose largest value is 0 or below (net churn, losses) picks
+			// the same unit and decimals as the positive column with the same spread.
+			expect(formatValue(-5_000_000, 'num', '', { min: -5_000_000, max: 0 })).toBe('-5.0M');
+			expect(formatValue(-5_000_000, 'num', '', { min: -5_000_000, max: -2_000 })).toBe('-5.0M');
+			expect(formatValue(-2_500_000, 'usd', '', { min: -2_500_000, max: 0 })).toBe('-$2.5M');
+			expect(formatValue(-0.042, 'pct', '', { min: -0.05, max: 0 })).toBe('-4.20%');
+			expect(formatValue(-3.14159, 'num', '', { min: -9, max: 0 })).toBe('-3.14');
+		});
+
+		it('scales a mixed-sign range by its largest magnitude', () => {
+			const range = { min: -5_000_000, max: 40 };
+			expect(formatValue(-5_000_000, 'num', '', range)).toBe('-5.0M');
+			expect(formatValue(40, 'num', '', range)).toBe('0.0M');
+		});
+
 		it('keeps zero unscaled even when the range promotes', () => {
 			const range = { min: 0, max: 999_800 };
 			expect(formatValue(0, 'num', '', range)).toBe('0');

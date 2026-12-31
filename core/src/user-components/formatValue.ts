@@ -364,8 +364,10 @@ function getAutoFormat(baseFormat: string, range?: Range): string {
 	let decimals = '0';
 	let unit = '';
 
-	if (range?.max) {
-		const max = Math.abs(range.max);
+	// Scale by the largest magnitude at either end, so a column whose values are
+	// all zero or below picks the same unit and decimals as its positive mirror.
+	const max = Math.max(Math.abs(range?.min ?? 0), Math.abs(range?.max ?? 0));
+	if (max) {
 		// Determine decimals
 		if (baseFormat === 'pct') {
 			if (max < 0.1) decimals = '2';
