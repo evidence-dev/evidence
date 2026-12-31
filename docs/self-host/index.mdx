@@ -58,6 +58,25 @@ Details may differ, but these steps are required for all Docker deployments.
 
 5. Start the server
 
+## Choosing a version
+
+`evidencedev/serve:latest` tracks the newest release. A rebuild can reuse a cached copy of the image; build with `docker build --pull` to fetch the newest. To control when you upgrade, pin a version instead. Every release is published under its version number ([tags](https://hub.docker.com/r/evidencedev/serve/tags)):
+
+```docker filename="Dockerfile"
+FROM evidencedev/serve:0.14.0
+```
+
+To be offered upgrades as pull requests, add Dependabot to the repository that holds your `Dockerfile`:
+
+```yaml filename=".github/dependabot.yml"
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+```
+
 ## Self Host vs. Evidence Studio
 
 Self-hosting allows you to render your SQL + markdown into interactive reports — but the Evidence Studio platform has many additional features:
