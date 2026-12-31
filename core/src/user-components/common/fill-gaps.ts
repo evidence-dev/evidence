@@ -439,6 +439,16 @@ function addToDateComponents(components: DateComponents, grain: DateGrain): Date
 	return { year, month, day };
 }
 
+const MONTH_STEPS: Partial<Record<DateGrain, number>> = { month: 1, quarter: 3, year: 12 };
+
+/** Adds whole months, clamping the day to the target month's length. */
+function addMonths(components: DateComponents, months: number): DateComponents {
+	const index = components.year * 12 + components.month - 1 + months;
+	const year = Math.floor(index / 12);
+	const month = (index % 12) + 1;
+	return { year, month, day: Math.min(components.day, getDaysInMonth(year, month)) };
+}
+
 /**
  * Compares two date component objects.
  * Returns negative if a < b, positive if a > b, 0 if equal.
@@ -539,7 +549,8 @@ function generateDateSequenceFromStrings(
 	grain: DateGrain
 ): string[] {
 	const sequence: string[] = [];
-	let current = parseDateString(minDateStr);
+	const start = parseDateString(minDateStr);
+	let current = start;
 	const max = parseDateString(maxDateStr);
 
 	// Safety limit to prevent infinite loops
@@ -548,8 +559,13 @@ function generateDateSequenceFromStrings(
 
 	while (compareDateComponents(current, max) <= 0 && iterations < MAX_ITERATIONS) {
 		sequence.push(formatDateComponents(current));
-		current = addToDateComponents(current, grain);
 		iterations++;
+		const months = MONTH_STEPS[grain];
+		// Step calendar grains from the start date, so month-end days stay month-end
+		// (Jan 31, Feb 29, Mar 31) instead of overflowing or drifting.
+		current = months
+			? addMonths(start, months * iterations)
+			: addToDateComponents(current, grain);
 	}
 
 	return sequence;
