@@ -1,6 +1,6 @@
 ---
 title: What is Evidence?
-description: 'Evidence is a powerful framework for building and publishing data products using SQL, markdown, and AI.'
+description: 'Evidence is a business intelligence tool for building reports and dashboards with SQL, Markdown, and AI.'
 keywords:
   - business intelligence
   - BI tool
@@ -14,22 +14,24 @@ keywords:
   - SQL reports
 ---
 
-Evidence is a business intelligence and analytics (ABI) platform for building data products with SQL, markdown, and AI. Use it as a BI tool to write SQL reports, build dashboards, and publish an analytics platform your team can explore. It's a reporting platform for data visualization — one of the business intelligence tools your whole organization can use. Evidence comes in two parts: an open-source framework you can run yourself, and a hosted platform built on top of it.
+Evidence is a business intelligence tool for building reports and dashboards in code. You query your data with SQL, lay out the page in Markdown, add charts and tables as components, and publish the result for your team. You can write reports yourself or have the Evidence Agent write them for you.
+
+Evidence comes in two parts: Evidence Core, an open-source framework, and Evidence Studio, a hosted platform built on top of it.
 
 ## Evidence Core
 
-**Evidence Core** is an MIT-licensed framework for building data apps from SQL and Markdown. You write reports in [Markdown](/core-concepts/markdown) with embedded [SQL](/core-concepts/markdown#sql) and [components](/core-concepts/components), query your own warehouse through [direct connectors](/direct-connectors/snowflake), and preview locally with the [CLI](/cli). It builds to a static site you can [self-host](/self-host) anywhere — Vercel, Netlify, Docker, or your own infrastructure. No account required.
+**Evidence Core** is the open-source, MIT-licensed framework. You write reports in [Markdown](/core-concepts/markdown) with [SQL](/core-concepts/markdown#sql) and [components](/core-concepts/components), connect to your warehouse with a [direct connector](/direct-connectors/snowflake), and preview them locally with the [CLI](/cli). To share them, [self-host](/self-host) the official Docker image. No account required.
 
 ## Evidence Studio
 
-**Evidence Studio** is the hosted platform built on Evidence Core. Alongside everything in Core, it adds:
+**Evidence Studio** is the hosted version of Evidence. It includes everything in Core, plus:
 
-- A collaborative [editor](/editing) and [publishing](/publishing) with preview deployments
-- The [Evidence Agent](/features/evidence-agent) for building reports with AI
-- [Access rules](/features/access-rules) and [page-level access control](/features/page-level-access-control) for controlling who sees what
-- [Scheduled reports](/features/scheduled-reports) and [embedded analytics](/features/embedded)
+- A collaborative [editor](/editing) in the browser, with [publishing](/publishing) and preview deployments
+- The [Evidence Agent](/features/evidence-agent), which builds reports with AI
+- [Row-level security](/features/row-level-security) and [page-level access control](/features/page-level-access-control)
+- [Scheduled reports](/features/scheduled-reports) and [embedded analytics](/features/embedded-analytics)
 
-Studio-only pages in these docs are marked with a badge.
+Pages about Studio-only features are marked with a badge.
 
 ## Getting Started
 
@@ -50,15 +52,15 @@ Build reports to share with your team.
 
 <CardGroup cols={2}>
 	<Card title="Add Components" icon="chart-line" href="/core-concepts/components">
-		Add charts, tables and interactive components to your reports
+		Add charts, tables and interactive components to your reports.
 	</Card>
 	<Card title="Write SQL" icon="database" href="/core-concepts/markdown">
-		Write SQL queries to power your reports
+		Write the SQL queries that power your reports.
 	</Card>
 	<Card title="Share Reports" icon="share" href="/publishing">
-		Publish your reports online to share with your team
+		Publish your reports to share them with your team.
 	</Card>
-	<Card title="Write Reports with AI" icon="sparkles" href="/editing">
-		Build interactive reports with the help of the Evidence AI Agent
+	<Card title="Write Reports with AI" icon="sparkles" href="/features/evidence-agent">
+		Build reports with the Evidence Agent.
 	</Card>
 </CardGroup>
