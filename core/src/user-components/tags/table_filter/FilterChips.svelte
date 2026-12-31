@@ -299,7 +299,7 @@
 {#if hasFilters}
 	{#each activeFilters as filter}
 		<div
-			class="bg-background flex h-6 self-center rounded border text-xs whitespace-nowrap shadow-xs"
+			class="bg-background flex h-6 self-center rounded border text-xs whitespace-nowrap shadow-xs print:h-auto print:min-h-6 print:shadow-none"
 		>
 			<div class="border-accent flex items-center border-r px-2">
 				{getColumnLabel(getFilterDisplayParts(filter).column)}
@@ -337,10 +337,13 @@
 				>
 					<Popover.Trigger>
 						<div
-							class="border-accent text-primary/70 hover:bg-muted flex h-full max-w-[200px] cursor-pointer items-center border-r px-2"
+							class="border-accent text-primary/70 hover:bg-muted flex h-full max-w-[200px] cursor-pointer items-center border-r px-2 print:max-w-none print:py-1"
 							title={getFilterDisplayParts(filter).value}
 						>
-							<span class="block truncate">
+							<!-- Print has no hover title to fall back on, so the full selection wraps -->
+							<span
+								class="block truncate print:overflow-visible print:text-left print:wrap-anywhere print:whitespace-normal"
+							>
 								{getFilterDisplayParts(filter).value}
 							</span>
 						</div>
