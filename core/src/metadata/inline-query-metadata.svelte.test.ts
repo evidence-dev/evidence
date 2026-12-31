@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { SvelteMap } from 'svelte/reactivity';
 import { defaultDialect } from '../sql-dialect';
 import { ClickHouseDialect } from '../sql-dialect/clickhouse';
+import { CubeDialect } from '../sql-dialect/cube';
+import { PostgresDialect } from '../sql-dialect/postgres';
 import { SqlServerDialect } from '../sql-dialect/sqlserver';
 import { InlineQueries } from '../user-components/common/inline-queries';
 import type { QueryService } from '../user-components/interfaces/query-service';
@@ -163,6 +165,47 @@ describe('InlineQueryMetadata', () => {
 		expect(described).toContain("section = 'Offre d\\'adhérents'");
 		expect(described).not.toContain("d''adhérents");
 		expect(described).not.toContain('\uE000');
+	});
+
+	it.each([
+		{
+			name: 'Cube',
+			dialect: new CubeDialect(),
+			sql: 'SELECT MEASURE(revenue) AS revenue FROM orders',
+			zeroRowsClause: 'LIMIT 0'
+		},
+		{
+			name: 'Postgres',
+			dialect: new PostgresDialect(),
+			sql: 'SELECT SUM(revenue) AS revenue FROM orders',
+			zeroRowsClause: 'WHERE 1=0'
+		}
+	])('describes a $name query with zero rows', async ({ dialect, sql, zeroRowsClause }) => {
+		const pageFilters = { filterIds: [], get: () => undefined } as unknown as Filters;
+		const inlineQueries = new InlineQueries({ filterContexts: [pageFilters] });
+		inlineQueries.set('totals', sql);
+
+		const query = vi.fn(async () => ({
+			rows: [],
+			columns: [{ name: 'revenue', clickhouseType: 'Float64', jsType: 'number' as const }],
+			error: null
+		}));
+		const metadata = new InlineQueryMetadata(
+			{
+				workspaceId: 'workspace',
+				connectionType: dialect.name,
+				dialect,
+				query: query as unknown as QueryService['query']
+			} satisfies QueryService,
+			{ inlineQueries, pageFilters }
+		);
+
+		await metadata.loadInlineQueryMetadata('totals');
+
+		expect(query).toHaveBeenCalledExactlyOnceWith(
+			`SELECT * FROM (${sql}) "__describe__" ${zeroRowsClause}`
+		);
+		expect(metadata.getTable('totals')?.columns.map((column) => column.name)).toEqual(['revenue']);
 	});
 
 	it('describes a leading-WITH query on SQL Server with zero rows and no nested CTE', async () => {
